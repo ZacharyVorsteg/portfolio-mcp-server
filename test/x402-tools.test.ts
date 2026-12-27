@@ -346,3 +346,25 @@ describe("x402 modes", () => {
     expect(((await res.json()) as any)._x402.mode).toBe("preview_free");
   });
 });
+
+describe("self probe", () => {
+  it("probing this server's own hostname runs in-process and scores A", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response("cf 522", { status: 522 })));
+    const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://mcp.zachvorsteg.com/mcp" });
+    expect(parsed.probe_transport).toMatch(/in_process/);
+    expect(parsed.tool_count).toBe(9);
+    expect(parsed.readiness_ladder).toEqual({ reachable: true, mcp_valid: true, x402_ready: true, metadata_complete: true });
+    expect(parsed.trust_score).toBeGreaterThanOrEqual(90);
+    expect(parsed.grade).toBe("A");
+  });
+  it("Cloudflare 52x statuses do not count as reachable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: any) => {
+      const url = String(input);
+      if (url.startsWith("https://cloudflare-dns.com/dns-query")) return Response.json({ Status: 0, Answer: [{ type: 1, data: "93.184.216.34" }] });
+      return new Response("", { status: 522 });
+    }));
+    const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://down2.example.com/" });
+    expect(parsed.readiness_ladder.reachable).toBe(false);
+    expect(parsed.trust_score).toBe(0);
+  });
+});

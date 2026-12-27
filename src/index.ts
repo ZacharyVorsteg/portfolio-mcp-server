@@ -1,3 +1,4 @@
+import { setInternalHandler } from "./probe";
 import { handleRpcPayload, LATEST_PROTOCOL, SUPPORTED_PROTOCOLS } from "./mcp";
 import { health, landingHtml, llmsTxt, manifest, openapi } from "./discovery";
 import { ToolInputError, errorAttribution, getTool, runTool, toolList } from "./tools";
@@ -279,7 +280,7 @@ async function handleRest(request: Request, name: string, pay: PayState): Promis
   }
 }
 
-export default {
+const worker = {
   async fetch(request: Request, env?: X402Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
@@ -368,5 +369,16 @@ export default {
     }
     const out = withCommon(res, res.status === 200 ? cache : NO_STORE);
     return method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
+  },
+};
+
+// Self-probes (verify_agent_trust_score against this server's own hostnames) run in-process,
+// because a Worker subrequest to its own zone returns HTTP 522.
+let currentEnv: X402Env | undefined;
+setInternalHandler(async (req) => worker.fetch(req, currentEnv));
+export default {
+  async fetch(request: Request, env?: X402Env): Promise<Response> {
+    currentEnv = env;
+    return worker.fetch(request, env);
   },
 };

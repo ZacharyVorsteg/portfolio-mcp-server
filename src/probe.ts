@@ -4,6 +4,16 @@ import { ProbeTargetError, assertPublicDns, validateProbeUrl } from "./ssrf";
 export const PROBE_TIMEOUT_MS = 4000;
 const MAX_PROBE_BYTES = 256 * 1024;
 const MAX_REDIRECTS = 3;
+/** Hostnames served by this Worker. Cloudflare returns 522 for a Worker's subrequest to its own zone, so these are probed in-process. */
+export const SELF_HOSTS = new Set(["mcp.zachvorsteg.com", "mcp.vorstegsoftware.com", "mcp.zacharyvorsteg.com", "portfolio-mcp-server.zvorsteg1.workers.dev"]);
+type InternalHandler = (req: Request) => Promise<Response>;
+let internalHandler: InternalHandler | null = null;
+export function setInternalHandler(h: InternalHandler) {
+  internalHandler = h;
+}
+const UNREACHABLE_STATUSES = new Set([521, 522, 523, 525, 530]);
+const isSelf = (u: URL) => SELF_HOSTS.has(u.hostname.toLowerCase()) && internalHandler !== null;
+
 const UA = "ProvenPlaza-TrustProbe/1.0 (+https://provenplaza.com; https://mcp.zachvorsteg.com)";
 
 export interface FetchResult {
@@ -56,10 +66,12 @@ export async function safeFetch(url: string, init: { method?: string; body?: str
   try {
     for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
       const u = validateProbeUrl(current);
-      await assertPublicDns(u, Math.min(2500, timeoutMs));
+      if (!isSelf(u)) await assertPublicDns(u, Math.min(2500, timeoutMs));
       const headers: Record<string, string> = { "user-agent": UA, accept: init.accept ?? "application/json, text/plain, */*" };
       if (init.body !== undefined) headers["content-type"] = "application/json";
-      const res = await fetch(u.toString(), { method: init.method ?? "GET", headers, body: init.body, redirect: "manual", signal: ctl.signal });
+      const res = isSelf(u)
+        ? await internalHandler!(new Request(u.toString(), { method: init.method ?? "GET", headers, body: init.body }))
+        : await fetch(u.toString(), { method: init.method ?? "GET", headers, body: init.body, redirect: "manual", signal: ctl.signal });
       if ([301, 302, 303, 307, 308].includes(res.status)) {
         const loc = res.headers.get("location");
         await res.body?.cancel().catch(() => undefined);
@@ -117,6 +129,7 @@ export interface TrustProbeResult {
   readiness_ladder: { reachable: boolean; mcp_valid: boolean; x402_ready: boolean; metadata_complete: boolean };
   latency_ms: number | null;
   tool_count: number | null;
+  probe_transport: string;
   score_breakdown: Record<string, number>;
   checks: Record<string, unknown>;
   recommendations: string[];
@@ -146,7 +159,7 @@ function x402ManifestCheck(r: FetchResult) {
 export async function probeAgent(endpointUrl: string, agentId?: string): Promise<TrustProbeResult> {
   const u = validateProbeUrl(endpointUrl);
   // Initial DNS check: a blocked target is an input error, not a low score.
-  await assertPublicDns(u);
+  if (!isSelf(u)) await assertPublicDns(u);
   const origin = u.origin;
   const mcpPost = (method: string, params: Record<string, unknown>, id: number) => ({ method: "POST", body: JSON.stringify({ jsonrpc: "2.0", id, method, params }), accept: "application/json, text/event-stream" });
 
@@ -164,8 +177,9 @@ export async function probeAgent(endpointUrl: string, agentId?: string): Promise
 
   // Reachability: any HTTP response (even 4xx/405) proves the HTTPS origin answered.
   const responses = [root, wkMcp, wkX402, llms, openapi, initDirect];
-  const reachable = responses.some((r) => r.status !== null);
-  const latencyCandidates = [root, initDirect].map((r) => (r.status !== null ? r.latency_ms : null)).filter((x): x is number => x !== null);
+  const answered = (r: FetchResult) => r.status !== null && !UNREACHABLE_STATUSES.has(r.status);
+  const reachable = responses.some(answered);
+  const latencyCandidates = [root, initDirect].map((r) => (answered(r) ? r.latency_ms : null)).filter((x): x is number => x !== null);
   const latency = latencyCandidates.length ? Math.min(...latencyCandidates) : null;
 
   // MCP initialize
@@ -246,6 +260,7 @@ export async function probeAgent(endpointUrl: string, agentId?: string): Promise
     readiness_ladder: { reachable, mcp_valid: mcpValid, x402_ready: x402Ready, metadata_complete: metadataComplete },
     latency_ms: latency,
     tool_count: tools !== undefined ? tools.length : null,
+    probe_transport: isSelf(u) ? "in_process (this server's own hostname; same checks, no network hop)" : "network",
     score_breakdown: b,
     checks: {
       endpoint_get: { status: root.status, latency_ms: root.latency_ms, error: root.error ?? null },
