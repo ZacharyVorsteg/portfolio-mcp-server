@@ -74,3 +74,62 @@ npx wrangler secret put X402_ENABLED        # true
 ```
 
 Optional: `X402_FACILITATOR_URL` (default `https://x402.org/facilitator`).
+
+## Connect (remote, no install, no auth)
+
+Endpoint: `https://mcp.zachvorsteg.com/mcp` (Streamable HTTP). Mirror: `https://mcp.vorstegsoftware.com/mcp`.
+
+**Claude Code**
+
+```bash
+claude mcp add --transport http zachary-vorsteg https://mcp.zachvorsteg.com/mcp
+```
+
+**Cursor** (`~/.cursor/mcp.json`) and other clients that accept a remote URL:
+
+```json
+{
+  "mcpServers": {
+    "zachary-vorsteg": { "url": "https://mcp.zachvorsteg.com/mcp" }
+  }
+}
+```
+
+**Claude Desktop** (clients that only launch stdio servers can bridge with `mcp-remote`):
+
+```json
+{
+  "mcpServers": {
+    "zachary-vorsteg": {
+      "command": "npx",
+      "args": ["-y", "mcp-remote", "https://mcp.zachvorsteg.com/mcp"]
+    }
+  }
+}
+```
+
+In Claude (web/desktop) you can also use Settings, Connectors, Add custom connector with the endpoint URL and no authentication.
+
+**VS Code** (`.vscode/mcp.json`):
+
+```json
+{
+  "servers": {
+    "zachary-vorsteg": { "type": "http", "url": "https://mcp.zachvorsteg.com/mcp" }
+  }
+}
+```
+
+**ChatGPT / custom agents:** add [`/openapi.json`](https://mcp.zachvorsteg.com/openapi.json) as an Action, or POST JSON-RPC to the MCP endpoint. Non-MCP agents can POST arguments to `https://mcp.zachvorsteg.com/api/tools/{tool_name}`.
+
+## Registry metadata
+
+`server.json` in this repo describes the server for the [Official MCP Registry](https://registry.modelcontextprotocol.io) as `io.github.ZacharyVorsteg/portfolio-mcp-server`.
+
+## x402 paid tier
+
+[`/.well-known/x402`](https://mcp.zachvorsteg.com/.well-known/x402) is the x402 v2 manifest. It lists the four paid-tier tools, prices ($0.01-$0.05 USDC), and the accepted rails: Base USDC (`eip155:8453`) and Solana USDC (`solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`). The current mode is reported by [`/health`](https://mcp.zachvorsteg.com/health). While the mode is `preview_free`, paid-tier tools answer for free and nothing is charged. In `live_paid` mode, unpaid calls to paid-tier tools receive HTTP 402 with payment requirements; clients pay with a `PAYMENT-SIGNATURE` / `X-PAYMENT` header (REST) or the `x402/payment` `_meta` key (MCP `tools/call`). The five core tools are always free.
+
+## Listings
+
+- Glama: https://glama.ai/mcp/servers/ZacharyVorsteg/portfolio-mcp-server
