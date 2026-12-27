@@ -23,8 +23,7 @@ const OUTPUT_EXAMPLES: Record<string, Record<string, unknown>> = {
   verify_agent_trust_score: {
     tool: "verify_agent_trust_score",
     endpoint_url: "https://mcp.zachvorsteg.com/mcp",
-    trust_score: 100,
-    grade: "A",
+    readiness_score: 100,
     readiness_ladder: { reachable: true, mcp_valid: true, x402_ready: true, metadata_complete: true },
     tool_count: 9,
   },

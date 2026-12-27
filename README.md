@@ -56,7 +56,7 @@ Results are informational estimates, not tax, legal or appraisal advice.
 Free forever: `calculate_cre_underwrite`, `calculate_fl_amendment3_cap`, `calculate_aircraft_hangar_tax_and_fit`, `calculate_fl_boat_tax_and_slip_fit`, `lookup_pbc_specialist_resource`.
 
 Paid tier (free while in `preview_free` mode):
-- `verify_agent_trust_score` ($0.01 USDC): live bounded probe, 0-100 Proven Plaza Trust Score, SSRF-protected.
+- `verify_agent_trust_score` ($0.01 USDC): live bounded probe, 0-100 technical readiness score (Public Endpoint & MCP Readiness Check), SSRF-protected.
 - `audit_florida_condo_compliance` ($0.02 USDC): 2026-2027 Florida condo statutory compliance checklist.
 - `calculate_net30_ar_recovery` ($0.01 USDC): Net-30 trapped working capital, carrying cost, DSO scenarios.
 - `batch_cre_underwrite_and_tax` ($0.05 USDC): ranked 2-15 property comparison with 2027 Amendment 3 and rent-tax impact.

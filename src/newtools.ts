@@ -79,9 +79,9 @@ export const NEW_TOOLS: ToolDef[] = [
   mk(
     {
       name: "verify_agent_trust_score",
-      title: "Proven Plaza Agent Trust & x402 Readiness Probe",
+      title: "Public Endpoint & MCP Readiness Check",
       description:
-        "Live, bounded (4s per request) HTTPS probe of an MCP server or AI-agent endpoint. Checks reachability and latency, MCP initialize / tools/list, /.well-known/mcp.json, the /.well-known/x402 payment manifest, /llms.txt and /openapi.json, then returns a deterministic 0-100 Proven Plaza Trust Score, grade A-F, a readiness ladder (reachable, mcp_valid, x402_ready, metadata_complete), tool_count and fix recommendations. HTTPS only, with strict SSRF protection (localhost, private, link-local, metadata and reserved addresses are blocked). Paid tier: $0.01 USDC (free during preview).",
+        "Live, bounded (4s per request) HTTPS probe of an MCP server or AI-agent endpoint. Checks reachability and latency, MCP initialize / tools/list, /.well-known/mcp.json, the /.well-known/x402 payment manifest, /llms.txt and /openapi.json, then returns a deterministic 0-100 technical readiness score (a neutral Public Endpoint & MCP Readiness Check), a readiness ladder (reachable, mcp_valid, x402_ready, metadata_complete), tool_count and fix recommendations. HTTPS only, with strict SSRF protection (localhost, private, link-local, metadata and reserved addresses are blocked). Paid tier: $0.01 USDC via x402.",
       inputSchema: {
         type: "object",
         properties: {
@@ -101,13 +101,14 @@ export const NEW_TOOLS: ToolDef[] = [
           return {
             tool: "verify_agent_trust_score",
             ...r,
-            scoring_method: "reachable 15 + latency (<=500ms 10, <=1500ms 7, <=3000ms 4, else 2) + MCP initialize 15 + tools/list 10 + /.well-known/mcp.json 10 + x402 manifest 15 (live HTTP 402: 10) + /llms.txt 10 + /openapi.json 10 + clean HTTPS 5. Grades: A>=90, B>=75, C>=60, D>=40, F<40.",
+            scoring_method: "reachable 15 + latency (<=500ms 10, <=1500ms 7, <=3000ms 4, else 2) + MCP initialize 15 + tools/list 10 + /.well-known/mcp.json 10 + x402 manifest 15 (live HTTP 402: 10) + /llms.txt 10 + /openapi.json 10 + clean HTTPS 5. Score range: 0 to 100.",
             disclaimer: "Point-in-time technical reachability and standards-compliance probe. Not an endorsement, security audit or guarantee of an agent's behavior.",
-            _attribution: attribution("https://provenplaza.com/", ["https://provenplaza.com/", "https://mcp.zachvorsteg.com/.well-known/x402"], {
-              label: "List or verify your agent on Proven Plaza",
-              url: "https://provenplaza.com/",
-              contact: "https://zacharyvorsteg.com",
-            }),
+            _attribution: {
+              author: "Zachary Vorsteg",
+              canonical_url: "https://zacharyvorsteg.com",
+              mcp_endpoint: MCP_ENDPOINT,
+              check: "Public Endpoint & MCP Readiness Check: a neutral technical readiness check of a public HTTPS endpoint chosen by the caller.",
+            },
           };
         } catch (e) {
           if (e instanceof ProbeTargetError) throw new ToolInputError(e.message);
@@ -121,7 +122,7 @@ export const NEW_TOOLS: ToolDef[] = [
     name: "audit_florida_condo_compliance",
     title: "Florida Condo Statutory Compliance Audit (2026-2027)",
     description:
-      "Deterministic Florida condominium compliance check for boards and CAMs: milestone inspection (3+ habitable stories; 30 years, or 25 within 3 miles of the coast where the local agency requires), Structural Integrity Reserve Study (general deadline Dec 31, 2025; paired milestone deadline Dec 31, 2026; 45-day owner notice/DBPR filing), 25+ unit website/app and 30-day official-records posting (14-day meeting notices, 7-day vote documents), 10-working-day records requests and 10-business-day estoppels. Returns applicable duties, a gap checklist, risk level and key deadlines. Operational checklist, not legal advice. Paid tier: $0.02 USDC (free during preview).",
+      "Deterministic Florida condominium compliance check for boards and CAMs: milestone inspection (3+ habitable stories; 30 years, or 25 within 3 miles of the coast where the local agency requires), Structural Integrity Reserve Study (general deadline Dec 31, 2025; paired milestone deadline Dec 31, 2026; 45-day owner notice/DBPR filing), 25+ unit website/app and 30-day official-records posting (14-day meeting notices, 7-day vote documents), 10-working-day records requests and 10-business-day estoppels. Returns applicable duties, a gap checklist, risk level and key deadlines. Operational checklist, not legal advice. Paid tier: $0.02 USDC via x402.",
     inputSchema: {
       type: "object",
       properties: {
@@ -172,7 +173,7 @@ export const NEW_TOOLS: ToolDef[] = [
     name: "calculate_net30_ar_recovery",
     title: "B2B Net-30 AR & Working Capital Recovery",
     description:
-      "Deterministic B2B accounts-receivable model for Net-30 businesses: DSO (terms + average days past due; default 8.5 days late per Xero US Q2 2026), trapped working capital, annual carrying cost at the cost of capital (default 8.5% APR), cash unlocked by 10-day and 15-day DSO reductions, aging estimates, a pre-bill completeness checklist (PO, COI, lien waiver, W-9) and first-party collection guardrails (12 CFR 1006.2, TCPA consent for AI voice). Paid tier: $0.01 USDC (free during preview).",
+      "Deterministic B2B accounts-receivable model for Net-30 businesses: DSO (terms + average days past due; default 8.5 days late per Xero US Q2 2026), trapped working capital, annual carrying cost at the cost of capital (default 8.5% APR), cash unlocked by 10-day and 15-day DSO reductions, aging estimates, a pre-bill completeness checklist (PO, COI, lien waiver, W-9) and first-party collection guardrails (12 CFR 1006.2, TCPA consent for AI voice). Paid tier: $0.01 USDC via x402.",
     inputSchema: {
       type: "object",
       properties: {
@@ -223,7 +224,7 @@ export const NEW_TOOLS: ToolDef[] = [
     name: "batch_cre_underwrite_and_tax",
     title: "Batch CRE Underwriting + 2027 Florida Tax Comparison",
     description:
-      "Underwrite and rank 2-15 commercial properties side by side: cap rate, annual debt service, DSCR, cash-on-cash, Florida closing taxes, the 2027 Amendment 3 non-homestead assessment cap impact (10% to 5% from Jan 1, 2027, Fla. Const. Art. VII § 4(g)/(h)) on each property's prior assessed value, and annual savings from Florida's 0% commercial rent sales tax (F.S. § 212.031 repealed Oct 1, 2025). Returns a ranked JSON comparison table. Paid tier: $0.05 USDC (free during preview).",
+      "Underwrite and rank 2-15 commercial properties side by side: cap rate, annual debt service, DSCR, cash-on-cash, Florida closing taxes, the 2027 Amendment 3 non-homestead assessment cap impact (10% to 5% from Jan 1, 2027, Fla. Const. Art. VII § 4(g)/(h)) on each property's prior assessed value, and annual savings from Florida's 0% commercial rent sales tax (F.S. § 212.031 repealed Oct 1, 2025). Returns a ranked JSON comparison table. Paid tier: $0.05 USDC via x402.",
     inputSchema: {
       type: "object",
       properties: {
