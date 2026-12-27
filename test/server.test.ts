@@ -5,7 +5,7 @@ import { hundredDollarUnits, roundCents } from "../src/money";
 import { deedDocStamps, intangibleTax, mortgageDocStamps, annualDebtService } from "../src/engines/cre";
 import { boatTax } from "../src/engines/marine";
 
-const call = (path: string, init?: RequestInit) => worker.fetch(new Request("https://mcp.zacharyvorsteg.com" + path, init));
+const call = (path: string, init?: RequestInit) => worker.fetch(new Request("https://mcp.zachvorsteg.com" + path, init));
 const rpc = (body: unknown, headers: Record<string, string> = {}) =>
   call("/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: JSON.stringify(body) });
 async function toolCall(name: string, args: unknown) {
@@ -70,7 +70,7 @@ describe("CRE underwrite tool", () => {
     expect(r.returns.equity_required).toBe(equity);
     expect(r.returns.cash_on_cash_percent).toBeCloseTo(((80_000 - ads) / equity) * 100, 3);
     expect(r._attribution.author).toBe("Zachary Vorsteg");
-    expect(r._attribution.mcp_endpoint).toBe("https://mcp.zacharyvorsteg.com/mcp");
+    expect(r._attribution.mcp_endpoint).toBe("https://mcp.zachvorsteg.com/mcp");
     expect(r.tool).toBe("calculate_cre_underwrite");
   });
   it("interest only and NOI input", async () => {
@@ -334,7 +334,7 @@ describe("HTTP discovery, REST, CORS", () => {
   it("landing, manifest, openapi, llms, health", async () => {
     const root = await call("/");
     expect(root.status).toBe(200);
-    expect(await root.text()).toContain("https://mcp.zacharyvorsteg.com/mcp");
+    expect(await root.text()).toContain("https://mcp.zachvorsteg.com/mcp");
     for (const p of ["/.well-known/mcp.json", "/openapi.json"]) {
       const r = await call(p);
       expect(r.status).toBe(200);

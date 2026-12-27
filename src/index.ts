@@ -161,7 +161,7 @@ export default {
         const accept = (request.headers.get("accept") ?? "").toLowerCase();
         if (accept.includes("text/event-stream")) {
           // Stateless server: no server-initiated SSE stream, so MCP GET is declined per Streamable HTTP.
-          const r = json({ error: "This server is stateless and does not offer a GET SSE stream. POST JSON-RPC to /mcp.", manifest: "https://mcp.zacharyvorsteg.com/.well-known/mcp.json" }, 405);
+          const r = json({ error: "This server is stateless and does not offer a GET SSE stream. POST JSON-RPC to /mcp.", manifest: "https://mcp.zachvorsteg.com/.well-known/mcp.json" }, 405);
           r.headers.set("Allow", "POST, OPTIONS");
           return withCommon(r, NO_STORE);
         }
@@ -174,8 +174,8 @@ export default {
             authentication: "none",
             usage: "POST JSON-RPC 2.0 to /mcp with Content-Type: application/json and Accept: application/json, text/event-stream",
             tools: toolList().map((t) => t.name),
-            manifest: "https://mcp.zacharyvorsteg.com/.well-known/mcp.json",
-            docs: "https://mcp.zacharyvorsteg.com/",
+            manifest: "https://mcp.zachvorsteg.com/.well-known/mcp.json",
+            docs: "https://mcp.zachvorsteg.com/",
           }),
           CACHEABLE,
         );
@@ -220,10 +220,10 @@ export default {
         res = json(health());
         break;
       case "/robots.txt":
-        res = text("User-agent: *\nAllow: /\nSitemap: https://mcp.zacharyvorsteg.com/\n", "text/plain; charset=utf-8");
+        res = text("User-agent: *\nAllow: /\nSitemap: https://mcp.zachvorsteg.com/\n", "text/plain; charset=utf-8");
         break;
       default:
-        res = json({ error: "Not found", docs: "https://mcp.zacharyvorsteg.com/", mcp: "https://mcp.zacharyvorsteg.com/mcp" }, 404);
+        res = json({ error: "Not found", docs: "https://mcp.zachvorsteg.com/", mcp: "https://mcp.zachvorsteg.com/mcp" }, 404);
     }
     const out = withCommon(res, res.status === 200 ? CACHEABLE : NO_STORE);
     return method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;

@@ -4,8 +4,18 @@ compatibility_date = "2026-12-01"
 account_id = "d2836719aa7d644f8e97179b9dc5066b"
 workers_dev = true
 
-# Custom domain mcp.zacharyvorsteg.com requires the zacharyvorsteg.com zone to be active on Cloudflare.
-# As of 2026-12-26 the zone is "pending" (authoritative DNS is Netlify DNS), so the route is left commented.
-# [[routes]]
-# pattern = "mcp.zacharyvorsteg.com"
-# custom_domain = true
+# Primary branded endpoint: zachvorsteg.com is an active Cloudflare zone.
+[[routes]]
+pattern = "mcp.zachvorsteg.com"
+custom_domain = true
+
+# Secondary branded endpoint: vorstegsoftware.com is an active Cloudflare zone.
+[[routes]]
+pattern = "mcp.vorstegsoftware.com"
+custom_domain = true
+
+# Kept attached so it activates automatically if zacharyvorsteg.com DNS moves to Cloudflare
+# (zone is currently "pending"; authoritative DNS is Netlify DNS).
+[[routes]]
+pattern = "mcp.zacharyvorsteg.com"
+custom_domain = true

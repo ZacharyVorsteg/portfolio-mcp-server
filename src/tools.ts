@@ -15,7 +15,7 @@ import { boatTax, dockageTax, findVesselClass, slipFit, VESSEL_CLASSES } from ".
 import { lookupSpecialist } from "./directory";
 
 export const VERSION = "1.0.0";
-export const MCP_ENDPOINT = "https://mcp.zacharyvorsteg.com/mcp";
+export const MCP_ENDPOINT = "https://mcp.zachvorsteg.com/mcp";
 
 export class ToolInputError extends Error {}
 

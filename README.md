@@ -2,7 +2,7 @@
 
 Public, zero-auth, read-only remote **MCP server** (Streamable HTTP) for Zachary Vorsteg's Palm Beach County portfolio, deployed on Cloudflare Workers.
 
-- MCP endpoint: `https://mcp.zacharyvorsteg.com/mcp`
+- MCP endpoint: `https://mcp.zachvorsteg.com/mcp`
 - Canonical site: https://zacharyvorsteg.com
 - Author: Zachary Vorsteg, Florida real estate sales associate FL SL3603483 (Cornerstone Realty)
 

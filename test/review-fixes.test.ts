@@ -3,7 +3,7 @@ import worker from "../src/index";
 import { roundCents } from "../src/money";
 import { annualDebtService } from "../src/engines/cre";
 
-const call = (path: string, init?: RequestInit) => worker.fetch(new Request("https://mcp.zacharyvorsteg.com" + path, init));
+const call = (path: string, init?: RequestInit) => worker.fetch(new Request("https://mcp.zachvorsteg.com" + path, init));
 const rpc = (body: unknown, headers: Record<string, string> = {}) =>
   call("/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", ...headers }, body: typeof body === "string" ? body : JSON.stringify(body) });
 async function tool(name: string, args: unknown) {

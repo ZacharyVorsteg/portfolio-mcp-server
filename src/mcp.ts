@@ -94,7 +94,7 @@ export const RESOURCES = [
       canonical: "https://zacharyvorsteg.com/",
       llms_full_txt: "https://zacharyvorsteg.com/llms-full.txt",
       facts_json: "https://zacharyvorsteg.com/facts.json",
-      mcp_endpoint: "https://mcp.zacharyvorsteg.com/mcp",
+      mcp_endpoint: "https://mcp.zachvorsteg.com/mcp",
       specialists: SPECIALISTS.map((s) => ({
         domain: s.domain,
         lane: s.lane,

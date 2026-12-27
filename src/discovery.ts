@@ -1,7 +1,7 @@
 import { LATEST_PROTOCOL, RESOURCES, SERVER_INFO, SUPPORTED_PROTOCOLS } from "./mcp";
 import { MCP_ENDPOINT, TOOLS, VERSION } from "./tools";
 
-const BASE = "https://mcp.zacharyvorsteg.com";
+const BASE = "https://mcp.zachvorsteg.com";
 
 export function health() {
   return { status: "ok", version: VERSION, protocol: LATEST_PROTOCOL };
