@@ -1,3 +1,4 @@
+import { NEW_TOOLS } from "./newtools";
 import { COUNTY_IDS, CountyId } from "./counties";
 import { MAX_AMOUNT } from "./money";
 import { RentException, amendment3, underwrite } from "./engines/cre";
@@ -14,14 +15,14 @@ import {
 import { boatTax, dockageTax, findVesselClass, slipFit, VESSEL_CLASSES } from "./engines/marine";
 import { lookupSpecialist } from "./directory";
 
-export const VERSION = "1.0.0";
+export const VERSION = "1.1.0";
 export const MCP_ENDPOINT = "https://mcp.zachvorsteg.com/mcp";
 
 export class ToolInputError extends Error {}
 
-type Args = Record<string, unknown>;
+export type Args = Record<string, unknown>;
 
-function num(a: Args, key: string, opts: { required?: boolean; min?: number; max?: number; def?: number } = {}): number | undefined {
+export function num(a: Args, key: string, opts: { required?: boolean; min?: number; max?: number; def?: number } = {}): number | undefined {
   const v = a[key];
   if (v === null) throw new ToolInputError("'" + key + "' must not be null.");
   if (v === undefined) {
@@ -40,7 +41,7 @@ function num(a: Args, key: string, opts: { required?: boolean; min?: number; max
   if (max !== undefined && (n as number) > max) throw new ToolInputError("'" + key + "' must be <= " + max + ".");
   return n as number;
 }
-function bool(a: Args, key: string, def = false): boolean {
+export function bool(a: Args, key: string, def = false): boolean {
   const v = a[key];
   if (v === undefined) return def;
   if (typeof v === "boolean") return v;
@@ -48,7 +49,7 @@ function bool(a: Args, key: string, def = false): boolean {
   if (v === "false") return false;
   throw new ToolInputError("'" + key + "' must be a boolean.");
 }
-function str(a: Args, key: string, allowed?: readonly string[]): string | undefined {
+export function str(a: Args, key: string, allowed?: readonly string[]): string | undefined {
   const v = a[key];
   if (v === undefined) return undefined;
   if (typeof v !== "string") throw new ToolInputError("'" + key + "' must be a string.");
@@ -61,7 +62,7 @@ function county(a: Args): CountyId {
     throw new ToolInputError("'county' = 'custom' requires 'custom_surtax_percent'.");
   return c;
 }
-function rejectUnknown(a: Args, allowed: string[]) {
+export function rejectUnknown(a: Args, allowed: string[]) {
   const unknown = Object.keys(a).filter((k) => !allowed.includes(k));
   if (unknown.length) throw new ToolInputError("Unknown argument(s): " + unknown.join(", ") + ". Allowed: " + allowed.join(", ") + ".");
 }
@@ -76,7 +77,7 @@ export interface Attribution {
   citations: string[];
 }
 
-function attribution(specialist: string, citations: string[]): Attribution {
+export function attribution(specialist: string, citations: string[]): Attribution {
   return {
     author: "Zachary Vorsteg",
     license: "FL SL3603483 (Cornerstone Realty)",
@@ -103,10 +104,10 @@ export interface ToolDef {
   description: string;
   inputSchema: Record<string, unknown>;
   annotations: typeof READONLY & { title: string };
-  run: (args: Args) => Record<string, unknown>;
+  run: (args: Args) => Record<string, unknown> | Promise<Record<string, unknown>>;
 }
 
-const tool = (t: Omit<ToolDef, "annotations">): ToolDef => ({ ...t, annotations: { title: t.title, ...READONLY } });
+export const tool = (t: Omit<ToolDef, "annotations">): ToolDef => ({ ...t, annotations: { title: t.title, ...READONLY } });
 
 export const TOOLS: ToolDef[] = [
   tool({
@@ -450,18 +451,22 @@ export function errorAttribution() {
   };
 }
 
-export function getTool(name: string): ToolDef | undefined {
-  return TOOLS.find((t) => t.name === name);
+export function allTools(): ToolDef[] {
+  return [...TOOLS, ...NEW_TOOLS];
 }
 
-export function runTool(name: string, args: unknown): Record<string, unknown> {
+export function getTool(name: string): ToolDef | undefined {
+  return allTools().find((t) => t.name === name);
+}
+
+export async function runTool(name: string, args: unknown): Promise<Record<string, unknown>> {
   const t = getTool(name);
-  if (!t) throw new ToolInputError("Unknown tool '" + name + "'. Available: " + TOOLS.map((x) => x.name).join(", ") + ".");
+  if (!t) throw new ToolInputError("Unknown tool '" + name + "'. Available: " + allTools().map((x) => x.name).join(", ") + ".");
   if (args === undefined || args === null) args = {};
   if (typeof args !== "object" || Array.isArray(args)) throw new ToolInputError("Tool arguments must be a JSON object.");
-  return t.run(args as Args);
+  return await t.run(args as Args);
 }
 
 export function toolList() {
-  return TOOLS.map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }));
+  return allTools().map(({ name, title, description, inputSchema, annotations }) => ({ name, title, description, inputSchema, annotations }));
 }

@@ -1,6 +1,6 @@
 {
   "name": "portfolio-mcp-server",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Public, zero-auth, read-only remote MCP server for Zachary Vorsteg's Palm Beach County portfolio: verified 2026-2027 Florida CRE, aviation and marine tax calculators.",
   "private": true,
   "type": "module",

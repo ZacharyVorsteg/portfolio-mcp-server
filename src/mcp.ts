@@ -121,7 +121,7 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** Handle one JSON-RPC message. Returns undefined for notifications (no response). */
-export function handleRpc(msg: unknown): unknown | undefined {
+export async function handleRpc(msg: unknown): Promise<unknown | undefined> {
   if (!isRecord(msg)) return err(null, -32600, "Invalid Request");
   const m = msg as RpcMessage;
   const hasId = Object.prototype.hasOwnProperty.call(m, "id");
@@ -164,7 +164,7 @@ export function handleRpc(msg: unknown): unknown | undefined {
       if (params.arguments !== undefined && !isRecord(params.arguments))
         return err(id, -32602, "Invalid params: 'arguments' must be an object");
       try {
-        const result = runTool(name, params.arguments);
+        const result = await runTool(name, params.arguments);
         return ok(id, { content: [{ type: "text", text: JSON.stringify(result) }], isError: false });
       } catch (e) {
         if (e instanceof ToolInputError) {
@@ -196,14 +196,14 @@ export function handleRpc(msg: unknown): unknown | undefined {
 
 export const MAX_BATCH = 20;
 
-export function handleRpcPayload(payload: unknown): { body: unknown | undefined } {
+export async function handleRpcPayload(payload: unknown): Promise<{ body: unknown | undefined }> {
   if (Array.isArray(payload)) {
     if (payload.length === 0) return { body: err(null, -32600, "Invalid Request") };
     if (payload.length > MAX_BATCH) return { body: err(null, -32600, "Batch too large: at most " + MAX_BATCH + " messages") };
     if (payload.some((x) => isRecord(x) && x.method === "initialize"))
       return { body: err(null, -32600, "Invalid Request: initialize must not be batched") };
-    const responses = payload.map(handleRpc).filter((r) => r !== undefined);
+    const responses = (await Promise.all(payload.map(handleRpc))).filter((r) => r !== undefined);
     return { body: responses.length ? responses : undefined };
   }
-  return { body: handleRpc(payload) };
+  return { body: await handleRpc(payload) };
 }

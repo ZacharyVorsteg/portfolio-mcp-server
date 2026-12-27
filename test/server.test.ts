@@ -294,10 +294,11 @@ describe("MCP protocol", () => {
     const j = (await (await rpc({ jsonrpc: "2.0", id: "p", method: "ping" })).json()) as any;
     expect(j).toEqual({ jsonrpc: "2.0", id: "p", result: {} });
   });
-  it("tools/list has 5 read-only tools", async () => {
+  it("tools/list has the 5 original free tools first, then 4 new tools, all read-only", async () => {
     const j = (await (await rpc({ jsonrpc: "2.0", id: 2, method: "tools/list" })).json()) as any;
     expect(j.result.tools.map((t: any) => t.name)).toEqual([
       "calculate_cre_underwrite", "calculate_fl_amendment3_cap", "calculate_aircraft_hangar_tax_and_fit", "calculate_fl_boat_tax_and_slip_fit", "lookup_pbc_specialist_resource",
+      "verify_agent_trust_score", "audit_florida_condo_compliance", "calculate_net30_ar_recovery", "batch_cre_underwrite_and_tax",
     ]);
     for (const t of j.result.tools) expect(t.annotations.readOnlyHint).toBe(true);
   });
@@ -344,9 +345,9 @@ describe("HTTP discovery, REST, CORS", () => {
     }
     const oa = (await (await call("/openapi.json")).json()) as any;
     expect(oa.openapi).toBe("3.1.0");
-    expect(Object.keys(oa.paths).length).toBe(6);
+    expect(Object.keys(oa.paths).length).toBe(10);
     expect((await call("/llms.txt")).status).toBe(200);
-    expect(await (await call("/health")).json()).toEqual({ status: "ok", version: "1.0.0", protocol: "2025-03-26" });
+    expect(await (await call("/health")).json()).toMatchObject({ status: "ok", version: "1.1.0", protocol: "2025-03-26", tools: 9 });
     expect((await call("/missing")).status).toBe(404);
   });
   it("CORS preflight", async () => {

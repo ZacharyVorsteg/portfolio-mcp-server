@@ -50,3 +50,27 @@ npx wrangler deploy
 ```
 
 Results are informational estimates, not tax, legal or appraisal advice.
+
+## v1.1.0: paid-tier tools + x402 (preview_free by default)
+
+Free forever: `calculate_cre_underwrite`, `calculate_fl_amendment3_cap`, `calculate_aircraft_hangar_tax_and_fit`, `calculate_fl_boat_tax_and_slip_fit`, `lookup_pbc_specialist_resource`.
+
+Paid tier (free while in `preview_free` mode):
+- `verify_agent_trust_score` ($0.01 USDC): live bounded probe, 0-100 Proven Plaza Trust Score, SSRF-protected.
+- `audit_florida_condo_compliance` ($0.02 USDC): 2026-2027 Florida condo statutory compliance checklist.
+- `calculate_net30_ar_recovery` ($0.01 USDC): Net-30 trapped working capital, carrying cost, DSO scenarios.
+- `batch_cre_underwrite_and_tax` ($0.05 USDC): ranked 2-15 property comparison with 2027 Amendment 3 and rent-tax impact.
+
+Discovery: `/.well-known/x402` (x402 v2 manifest, Base USDC `eip155:8453`, Solana USDC `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp`).
+
+### Enabling live USDC payments
+
+Mode is `live_paid` only when `X402_ENABLED` is `true` and at least one valid receiving wallet is set. No wallet or key is stored in the repo.
+
+```bash
+npx wrangler secret put X402_PAY_TO_BASE     # public 0x... receiving address
+npx wrangler secret put X402_PAY_TO_SOLANA   # optional public Solana receiving address
+npx wrangler secret put X402_ENABLED        # true
+```
+
+Optional: `X402_FACILITATOR_URL` (default `https://x402.org/facilitator`).

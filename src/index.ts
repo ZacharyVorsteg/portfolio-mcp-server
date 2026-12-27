@@ -1,14 +1,26 @@
 import { handleRpcPayload, LATEST_PROTOCOL, SUPPORTED_PROTOCOLS } from "./mcp";
 import { health, landingHtml, llmsTxt, manifest, openapi } from "./discovery";
 import { ToolInputError, errorAttribution, getTool, runTool, toolList } from "./tools";
+import {
+  PAID_TOOLS,
+  X402Config,
+  X402Env,
+  b64encode,
+  gatePayment,
+  isPaidTool,
+  manifest as x402Manifest,
+  paymentRequired,
+  previewMeta,
+  x402Config,
+} from "./x402";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID",
-  "Access-Control-Expose-Headers": "MCP-Protocol-Version",
+  "Access-Control-Allow-Headers": "Content-Type, Accept, Authorization, MCP-Protocol-Version, Mcp-Session-Id, Last-Event-ID, PAYMENT-SIGNATURE, X-PAYMENT",
+  "Access-Control-Expose-Headers": "MCP-Protocol-Version, PAYMENT-REQUIRED, PAYMENT-RESPONSE",
   "Access-Control-Max-Age": "86400",
 };
 
@@ -89,7 +101,55 @@ function isJsonContentType(request: Request): boolean {
   return ct.split(";")[0].trim().toLowerCase() === "application/json";
 }
 
-async function handleMcpPost(request: Request): Promise<Response> {
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+// ---------------- x402 helpers ----------------
+
+interface PayState {
+  cfg: X402Config;
+  headerPayment: string | null;
+  /** tool name -> settlement (live) */
+  settlements: Map<string, Record<string, unknown> | null>;
+  responseHeaders: Record<string, string>;
+}
+
+function headerPayment(request: Request): string | null {
+  return request.headers.get("payment-signature") ?? request.headers.get("x-payment");
+}
+
+function metaPayment(params: unknown): string | null {
+  if (!isRecord(params) || !isRecord(params._meta)) return null;
+  const p = params._meta["x402/payment"];
+  if (p === undefined || p === null) return null;
+  return typeof p === "string" ? p : JSON.stringify(p);
+}
+
+function paidToolOfRpc(msg: unknown): { tool: string; payment: string | null } | null {
+  if (!isRecord(msg) || msg.method !== "tools/call" || !isRecord(msg.params)) return null;
+  const name = msg.params.name;
+  if (typeof name !== "string" || !isPaidTool(name)) return null;
+  return { tool: name, payment: metaPayment(msg.params) };
+}
+
+function deny402(tool: string, resourceUrl: string, cfg: X402Config, error: string, status: 402 | 503, extra: Record<string, unknown> = {}): Response {
+  const pr = paymentRequired(tool, resourceUrl, cfg, error);
+  const res = json({ ...pr, ...extra }, status);
+  res.headers.set("PAYMENT-REQUIRED", b64encode(JSON.stringify(pr)));
+  return res;
+}
+
+/** Attach preview metadata to a tool result object. */
+function withPreview(tool: string, result: Record<string, unknown>): Record<string, unknown> {
+  return isPaidTool(tool) ? { ...result, _x402: previewMeta(tool) } : result;
+}
+
+function withLive(tool: string, result: Record<string, unknown>, settlement: Record<string, unknown> | null): Record<string, unknown> {
+  return isPaidTool(tool) ? { ...result, _x402: { mode: "live_paid", standard_price_usd: PAID_TOOLS[tool].price_usd, settled: settlement !== null } } : result;
+}
+
+// ---------------- MCP ----------------
+
+async function handleMcpPost(request: Request, pay: PayState): Promise<Response> {
   const pv = request.headers.get("mcp-protocol-version");
   // Later revisions (2025-06-18, 2025-11-25) are accepted; this server answers with JSON either way.
   if (pv && !SUPPORTED_PROTOCOLS.includes(pv) && !/^2025-\d{2}-\d{2}$/.test(pv)) {
@@ -107,12 +167,58 @@ async function handleMcpPost(request: Request): Promise<Response> {
     return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: body.message } }, body.status);
   }
   if (body.value === undefined) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: empty body" } }, 400);
-  const { body: out } = handleRpcPayload(body.value);
+
+  const live = pay.cfg.mode === "live_paid";
+  const msgs = Array.isArray(body.value) ? body.value : [body.value];
+  const paidCalls = msgs.map(paidToolOfRpc).filter((x): x is { tool: string; payment: string | null } => x !== null);
+
+  if (live && paidCalls.length) {
+    if (paidCalls.length > 1) return deny402(paidCalls[0].tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, "Send one paid tools/call per request when payment is required", 402);
+    const c = paidCalls[0];
+    const g = await gatePayment(c.tool, c.payment ?? pay.headerPayment, pay.cfg);
+    if (g.kind === "deny") {
+      const id = isRecord(msgs[0]) && (typeof msgs[0].id === "string" || typeof msgs[0].id === "number") ? msgs[0].id : null;
+      return deny402(c.tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, g.error, g.status, {
+        jsonrpc_error: { jsonrpc: "2.0", id, error: { code: 402, message: "Payment required: " + g.error, data: paymentRequired(c.tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, g.error) } },
+      });
+    }
+    pay.settlements.set(c.tool, g.settlement);
+    if (g.settlement) pay.responseHeaders["PAYMENT-RESPONSE"] = b64encode(JSON.stringify(g.settlement));
+  }
+
+  const { body: out } = await handleRpcPayload(body.value);
   if (out === undefined) return new Response(null, { status: 202 });
-  return json(out);
+  const decorated = decorateRpc(out, paidCalls.map((c) => c.tool), pay, live);
+  const res = json(decorated);
+  for (const [k, v] of Object.entries(pay.responseHeaders)) res.headers.set(k, v);
+  return res;
 }
 
-async function handleRest(request: Request, name: string): Promise<Response> {
+/** Add _x402 metadata into successful paid tools/call results (text JSON content and structuredContent). */
+function decorateRpc(out: unknown, paidTools: string[], pay: PayState, live: boolean): unknown {
+  if (!paidTools.length) return out;
+  const one = (r: unknown): unknown => {
+    if (!isRecord(r) || !isRecord(r.result) || r.result.isError !== false || !Array.isArray(r.result.content)) return r;
+    const content = r.result.content as unknown[];
+    const first = content[0];
+    if (!isRecord(first) || typeof first.text !== "string") return r;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(first.text);
+    } catch {
+      return r;
+    }
+    if (!isRecord(parsed) || typeof parsed.tool !== "string" || !isPaidTool(parsed.tool)) return r;
+    const tool = parsed.tool;
+    const next = live ? withLive(tool, parsed, pay.settlements.get(tool) ?? null) : withPreview(tool, parsed);
+    return { ...r, result: { ...r.result, content: [{ ...first, text: JSON.stringify(next) }, ...content.slice(1)] } };
+  };
+  return Array.isArray(out) ? out.map(one) : one(out);
+}
+
+// ---------------- REST ----------------
+
+async function handleRest(request: Request, name: string, pay: PayState): Promise<Response> {
   if (!getTool(name)) {
     return json({ error: "Unknown tool '" + name + "'", available_tools: toolList().map((t) => t.name), _attribution: errorAttribution() }, 404);
   }
@@ -135,12 +241,38 @@ async function handleRest(request: Request, name: string): Promise<Response> {
       const t = props[k]?.type;
       if (t === "boolean" && (v === "true" || v === "false")) obj[k] = v === "true";
       else if ((t === "number" || t === "integer") && v.trim() !== "" && Number.isFinite(Number(v))) obj[k] = Number(v);
-      else obj[k] = v;
+      else if (t === "array" || t === "object") {
+        try {
+          obj[k] = JSON.parse(v);
+        } catch {
+          obj[k] = v;
+        }
+      } else obj[k] = v;
     }
     args = obj;
   }
+  const live = pay.cfg.mode === "live_paid";
+  let settlement: Record<string, unknown> | null = null;
+  if (live && isPaidTool(name)) {
+    // Validate input before charging: never settle payment for a request that would fail validation.
+    if (name !== "verify_agent_trust_score") {
+      try {
+        await runTool(name, args);
+      } catch (e) {
+        if (e instanceof ToolInputError) return json({ error: e.message, _attribution: errorAttribution() }, 400);
+        return json({ error: "Internal error" }, 500);
+      }
+    }
+    const g = await gatePayment(name, pay.headerPayment, pay.cfg);
+    if (g.kind === "deny") return deny402(name, "https://mcp.zachvorsteg.com/api/tools/" + name, pay.cfg, g.error, g.status);
+    settlement = g.settlement;
+  }
   try {
-    return json(runTool(name, args));
+    let result = await runTool(name, args);
+    if (isPaidTool(name)) result = live ? withLive(name, result, settlement) : withPreview(name, result);
+    const res = json(result);
+    if (settlement) res.headers.set("PAYMENT-RESPONSE", b64encode(JSON.stringify(settlement)));
+    return res;
   } catch (e) {
     if (e instanceof ToolInputError) return json({ error: e.message, _attribution: errorAttribution() }, 400);
     return json({ error: "Internal error" }, 500);
@@ -148,15 +280,16 @@ async function handleRest(request: Request, name: string): Promise<Response> {
 }
 
 export default {
-  async fetch(request: Request): Promise<Response> {
+  async fetch(request: Request, env?: X402Env): Promise<Response> {
     const url = new URL(request.url);
     const path = url.pathname.replace(/\/+$/, "") || "/";
     const method = request.method.toUpperCase();
+    const pay: PayState = { cfg: x402Config(env), headerPayment: headerPayment(request), settlements: new Map(), responseHeaders: {} };
 
     if (method === "OPTIONS") return withCommon(new Response(null, { status: 204 }), NO_STORE);
 
     if (path === "/mcp") {
-      if (method === "POST") return withCommon(await handleMcpPost(request), NO_STORE);
+      if (method === "POST") return withCommon(await handleMcpPost(request, pay), NO_STORE);
       if (method === "GET") {
         const accept = (request.headers.get("accept") ?? "").toLowerCase();
         if (accept.includes("text/event-stream")) {
@@ -167,7 +300,7 @@ export default {
         }
         return withCommon(
           json({
-            ...health(),
+            ...health(pay.cfg),
             name: "Zachary Vorsteg Portfolio MCP",
             transport: "streamable-http",
             protocolVersions: SUPPORTED_PROTOCOLS,
@@ -175,6 +308,7 @@ export default {
             usage: "POST JSON-RPC 2.0 to /mcp with Content-Type: application/json and Accept: application/json, text/event-stream",
             tools: toolList().map((t) => t.name),
             manifest: "https://mcp.zachvorsteg.com/.well-known/mcp.json",
+            x402: "https://mcp.zachvorsteg.com/.well-known/x402",
             docs: "https://mcp.zachvorsteg.com/",
           }),
           CACHEABLE,
@@ -191,7 +325,7 @@ export default {
       } catch {
         return withCommon(json({ error: "Malformed tool name" }, 400), NO_STORE);
       }
-      if (method === "POST" || method === "GET") return withCommon(await handleRest(request, name), NO_STORE);
+      if (method === "POST" || method === "GET") return withCommon(await handleRest(request, name, pay), NO_STORE);
       return withCommon(json({ error: "Method not allowed" }, 405), NO_STORE);
     }
     if (path === "/api/tools") {
@@ -202,22 +336,29 @@ export default {
     if (method !== "GET" && method !== "HEAD") return withCommon(json({ error: "Method not allowed" }, 405), NO_STORE);
 
     let res: Response;
+    let cache = CACHEABLE;
     switch (path) {
       case "/":
-        res = text(landingHtml(), "text/html; charset=utf-8");
+        res = text(landingHtml(pay.cfg), "text/html; charset=utf-8");
         break;
       case "/.well-known/mcp.json":
       case "/.well-known/mcp":
-        res = json(manifest());
+        res = json(manifest(pay.cfg));
+        break;
+      case "/.well-known/x402":
+      case "/.well-known/x402.json":
+        res = json(x402Manifest(pay.cfg));
+        cache = NO_STORE;
         break;
       case "/openapi.json":
-        res = json(openapi());
+        res = json(openapi(pay.cfg));
         break;
       case "/llms.txt":
-        res = text(llmsTxt(), "text/plain; charset=utf-8");
+        res = text(llmsTxt(pay.cfg), "text/plain; charset=utf-8");
         break;
       case "/health":
-        res = json(health());
+        res = json(health(pay.cfg));
+        cache = NO_STORE;
         break;
       case "/robots.txt":
         res = text("User-agent: *\nAllow: /\nSitemap: https://mcp.zachvorsteg.com/\n", "text/plain; charset=utf-8");
@@ -225,8 +366,7 @@ export default {
       default:
         res = json({ error: "Not found", docs: "https://mcp.zachvorsteg.com/", mcp: "https://mcp.zachvorsteg.com/mcp" }, 404);
     }
-    const out = withCommon(res, res.status === 200 ? CACHEABLE : NO_STORE);
+    const out = withCommon(res, res.status === 200 ? cache : NO_STORE);
     return method === "HEAD" ? new Response(null, { status: out.status, headers: out.headers }) : out;
   },
 };
-
