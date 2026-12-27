@@ -2,6 +2,8 @@
 // Mode is "preview_free" unless X402_ENABLED === "true" AND at least one valid receiving wallet is configured.
 // No wallet address or private key is ever hardcoded; everything comes from Worker vars/secrets.
 
+import { DiscoveryTarget, bazaarExtension } from "./bazaar";
+
 export interface X402Env {
   X402_ENABLED?: string;
   X402_PAY_TO_BASE?: string;
@@ -13,7 +15,15 @@ export const BASE_NETWORK = "eip155:8453";
 export const BASE_USDC = "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913";
 export const SOLANA_NETWORK = "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp";
 export const SOLANA_USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-export const DEFAULT_FACILITATOR = "https://x402.org/facilitator";
+/**
+ * Public mainnet facilitator (no API key). Verified live 2026-12-27 via GET /supported:
+ * lists x402Version 2 + scheme "exact" for BOTH eip155:8453 (Base mainnet) and
+ * solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp (Solana mainnet), and advertises the "bazaar" extension.
+ * (https://x402.org/facilitator is testnet-only; Coinbase CDP's facilitator requires CDP API keys.)
+ */
+export const DEFAULT_FACILITATOR = "https://facilitator.payai.network";
+/** PayAI Solana mainnet fee payer (sponsor) as advertised by its /supported endpoint. */
+export const PAYAI_SOLANA_FEE_PAYER = "CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww";
 
 /** Paid tools and standard prices in USD. */
 export const PAID_TOOLS: Record<string, { price_usd: number; description: string }> = {
@@ -74,7 +84,15 @@ export function requirementsFor(tool: string, cfg: X402Config): PaymentRequireme
   const price = PAID_TOOLS[tool].price_usd;
   const out: PaymentRequirement[] = [];
   if (cfg.pay_to_base) out.push({ scheme: "exact", network: BASE_NETWORK, amount: atomicUsdc(price), asset: BASE_USDC, payTo: cfg.pay_to_base, maxTimeoutSeconds: 300, extra: { name: "USD Coin", version: "2", rail: "base-usdc", price_usd: price } });
-  if (cfg.pay_to_solana) out.push({ scheme: "exact", network: SOLANA_NETWORK, amount: atomicUsdc(price), asset: SOLANA_USDC, payTo: cfg.pay_to_solana, maxTimeoutSeconds: 300, extra: { name: "USDC", rail: "solana-usdc", price_usd: price } });
+  if (cfg.pay_to_solana) {
+    // SVM exact scheme: clients need extra.feePayer (the sponsor that co-signs and pays fees) to build the transaction.
+    const extra: Record<string, unknown> = { name: "USDC", rail: "solana-usdc", price_usd: price };
+    if (cfg.facilitator_url === DEFAULT_FACILITATOR) {
+      extra.feePayer = PAYAI_SOLANA_FEE_PAYER;
+      extra.transactionVersions = [0, 1];
+    }
+    out.push({ scheme: "exact", network: SOLANA_NETWORK, amount: atomicUsdc(price), asset: SOLANA_USDC, payTo: cfg.pay_to_solana, maxTimeoutSeconds: 300, extra });
+  }
   return out;
 }
 
@@ -102,13 +120,17 @@ export function b64decode(s: string): string {
   return new TextDecoder().decode(bytes);
 }
 
-export function paymentRequired(tool: string, resourceUrl: string, cfg: X402Config, error: string) {
+export function paymentRequired(tool: string, resourceUrl: string, cfg: X402Config, error: string, target: DiscoveryTarget = { kind: "rest", method: "POST" }) {
   return {
     x402Version: 2,
     error,
     resource: { url: resourceUrl, description: PAID_TOOLS[tool].description, mimeType: "application/json", serviceName: "Zachary Vorsteg Portfolio MCP" },
     accepts: requirementsFor(tool, cfg),
-    extensions: { tool: { name: tool, price_usd: PAID_TOOLS[tool].price_usd }, manifest: "https://mcp.zachvorsteg.com/.well-known/x402" },
+    extensions: {
+      bazaar: bazaarExtension(tool, target),
+      tool: { name: tool, price_usd: PAID_TOOLS[tool].price_usd },
+      manifest: "https://mcp.zachvorsteg.com/.well-known/x402",
+    },
   };
 }
 

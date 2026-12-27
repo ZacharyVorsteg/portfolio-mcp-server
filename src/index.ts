@@ -4,6 +4,9 @@ import { health, landingHtml, llmsTxt, manifest, openapi } from "./discovery";
 import { ToolInputError, errorAttribution, getTool, runTool, toolList } from "./tools";
 import {
   PAID_TOOLS,
+  decodePayment,
+  matchRequirement,
+  requirementsFor,
   X402Config,
   X402Env,
   b64encode,
@@ -14,6 +17,7 @@ import {
   previewMeta,
   x402Config,
 } from "./x402";
+import { DiscoveryTarget } from "./bazaar";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -132,8 +136,8 @@ function paidToolOfRpc(msg: unknown): { tool: string; payment: string | null } |
   return { tool: name, payment: metaPayment(msg.params) };
 }
 
-function deny402(tool: string, resourceUrl: string, cfg: X402Config, error: string, status: 402 | 503, extra: Record<string, unknown> = {}): Response {
-  const pr = paymentRequired(tool, resourceUrl, cfg, error);
+function deny402(tool: string, resourceUrl: string, cfg: X402Config, error: string, status: 402 | 503, extra: Record<string, unknown> = {}, target: DiscoveryTarget = { kind: "rest", method: "POST" }): Response {
+  const pr = paymentRequired(tool, resourceUrl, cfg, error, target);
   const res = json({ ...pr, ...extra }, status);
   res.headers.set("PAYMENT-REQUIRED", b64encode(JSON.stringify(pr)));
   return res;
@@ -174,14 +178,14 @@ async function handleMcpPost(request: Request, pay: PayState): Promise<Response>
   const paidCalls = msgs.map(paidToolOfRpc).filter((x): x is { tool: string; payment: string | null } => x !== null);
 
   if (live && paidCalls.length) {
-    if (paidCalls.length > 1) return deny402(paidCalls[0].tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, "Send one paid tools/call per request when payment is required", 402);
+    if (paidCalls.length > 1) return deny402(paidCalls[0].tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, "Send one paid tools/call per request when payment is required", 402, {}, { kind: "mcp" });
     const c = paidCalls[0];
     const g = await gatePayment(c.tool, c.payment ?? pay.headerPayment, pay.cfg);
     if (g.kind === "deny") {
       const id = isRecord(msgs[0]) && (typeof msgs[0].id === "string" || typeof msgs[0].id === "number") ? msgs[0].id : null;
       return deny402(c.tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, g.error, g.status, {
-        jsonrpc_error: { jsonrpc: "2.0", id, error: { code: 402, message: "Payment required: " + g.error, data: paymentRequired(c.tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, g.error) } },
-      });
+        jsonrpc_error: { jsonrpc: "2.0", id, error: { code: 402, message: "Payment required: " + g.error, data: paymentRequired(c.tool, "https://mcp.zachvorsteg.com/mcp", pay.cfg, g.error, { kind: "mcp" }) } },
+      }, { kind: "mcp" });
     }
     pay.settlements.set(c.tool, g.settlement);
     if (g.settlement) pay.responseHeaders["PAYMENT-RESPONSE"] = b64encode(JSON.stringify(g.settlement));
@@ -223,17 +227,28 @@ async function handleRest(request: Request, name: string, pay: PayState): Promis
   if (!getTool(name)) {
     return json({ error: "Unknown tool '" + name + "'", available_tools: toolList().map((t) => t.name), _attribution: errorAttribution() }, 404);
   }
+  const live = pay.cfg.mode === "live_paid";
+  const target: DiscoveryTarget = { kind: "rest", method: request.method.toUpperCase() };
+  const restUrl = "https://mcp.zachvorsteg.com/api/tools/" + name;
+  // x402 gate first: unpaid probes (Bazaar validators and agents send POST with no body or {}) must get 402, not 400/415.
+  if (live && isPaidTool(name) && !pay.headerPayment) {
+    return deny402(name, restUrl, pay.cfg, "PAYMENT-SIGNATURE header is required", 402, {}, target);
+  }
   let args: unknown = {};
+  // Body/content-type problems are deferred so that, for paid tools, an invalid payment still yields 402 rather than 400/415.
+  let earlyError: Response | null = null;
   if (request.method === "POST") {
     const ct = request.headers.get("content-type");
     const base = ct ? ct.split(";")[0].trim().toLowerCase() : "application/json";
     // fetch/curl default to text/plain for string bodies; accept it when the body parses as JSON.
-    if (base !== "application/json" && base !== "text/plain")
-      return json({ error: "Content-Type must be application/json", _attribution: errorAttribution() }, 415);
-    const body = await readJson(request);
-    if (!body.ok) return json({ error: body.message }, body.status);
-    if (body.value === null) return json({ error: "Body must be a JSON object of tool arguments", _attribution: errorAttribution() }, 400);
-    args = body.value ?? {};
+    if (base !== "application/json" && base !== "text/plain") {
+      earlyError = json({ error: "Content-Type must be application/json", _attribution: errorAttribution() }, 415);
+    } else {
+      const body = await readJson(request);
+      if (!body.ok) earlyError = json({ error: body.message }, body.status);
+      else if (body.value === null) earlyError = json({ error: "Body must be a JSON object of tool arguments", _attribution: errorAttribution() }, 400);
+      else args = body.value ?? {};
+    }
   } else {
     const url = new URL(request.url);
     const props = ((getTool(name)!.inputSchema as { properties?: Record<string, { type?: string }> }).properties ?? {});
@@ -252,21 +267,32 @@ async function handleRest(request: Request, name: string, pay: PayState): Promis
     }
     args = obj;
   }
-  const live = pay.cfg.mode === "live_paid";
   let settlement: Record<string, unknown> | null = null;
   if (live && isPaidTool(name)) {
+    // A payment header is present (unpaid requests were already answered with 402 above).
     // Validate input before charging: never settle payment for a request that would fail validation.
-    if (name !== "verify_agent_trust_score") {
+    let inputError: Response | null = earlyError;
+    if (!inputError && name !== "verify_agent_trust_score") {
       try {
         await runTool(name, args);
       } catch (e) {
-        if (e instanceof ToolInputError) return json({ error: e.message, _attribution: errorAttribution() }, 400);
-        return json({ error: "Internal error" }, 500);
+        inputError = e instanceof ToolInputError ? json({ error: e.message, _attribution: errorAttribution() }, 400) : json({ error: "Internal error" }, 500);
       }
     }
+    if (inputError) {
+      // Structurally invalid payment -> 402 without contacting the facilitator; otherwise report the input error without settling.
+      const payload = decodePayment(pay.headerPayment!);
+      if (!payload || !matchRequirement(payload, requirementsFor(name, pay.cfg))) {
+        const g = await gatePayment(name, pay.headerPayment, pay.cfg);
+        if (g.kind === "deny") return deny402(name, restUrl, pay.cfg, g.error, g.status, {}, target);
+      }
+      return inputError;
+    }
     const g = await gatePayment(name, pay.headerPayment, pay.cfg);
-    if (g.kind === "deny") return deny402(name, "https://mcp.zachvorsteg.com/api/tools/" + name, pay.cfg, g.error, g.status);
+    if (g.kind === "deny") return deny402(name, restUrl, pay.cfg, g.error, g.status, {}, target);
     settlement = g.settlement;
+  } else if (earlyError) {
+    return earlyError;
   }
   try {
     let result = await runTool(name, args);

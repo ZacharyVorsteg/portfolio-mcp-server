@@ -73,7 +73,7 @@ npx wrangler secret put X402_PAY_TO_SOLANA   # optional public Solana receiving 
 npx wrangler secret put X402_ENABLED        # true
 ```
 
-Optional: `X402_FACILITATOR_URL` (default `https://x402.org/facilitator`).
+Optional: `X402_FACILITATOR_URL` (default `https://facilitator.payai.network`, a public mainnet facilitator supporting Base `eip155:8453` and Solana `solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp` with scheme `exact`; `https://x402.org/facilitator` is testnet-only). Paid-tool 402 responses carry the x402 v2 `extensions.bazaar` discovery extension, and unpaid requests to paid REST routes return 402 before input validation.
 
 ## Connect (remote, no install, no auth)
 

@@ -249,7 +249,7 @@ describe("x402 modes", () => {
     expect(m.supported_networks).toEqual(["eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"]);
     expect(m.rails[0].asset).toBe("0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913");
     expect(m.rails[1].asset).toBe("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-    expect(m.facilitator).toBe("https://x402.org/facilitator");
+    expect(m.facilitator).toBe("https://facilitator.payai.network");
     const live = (await (await call("/.well-known/x402", undefined, LIVE)).json()) as any;
     expect(live.mode).toBe("live_paid");
     expect(live.resources[3].accepts.map((a: any) => [a.network, a.amount, a.payTo])).toEqual([
@@ -281,8 +281,15 @@ describe("x402 modes", () => {
     expect(body.accepts.length).toBe(2);
     expect(res.headers.get("access-control-expose-headers")).toContain("PAYMENT-REQUIRED");
   });
-  it("live_paid: invalid REST input returns 400 before payment", async () => {
-    expect((await rest("calculate_net30_ar_recovery", {}, LIVE)).status).toBe(400);
+  it("live_paid: unpaid REST call with invalid/missing input returns 402 (payment gate runs before input validation)", async () => {
+    expect((await rest("calculate_net30_ar_recovery", {}, LIVE)).status).toBe(402);
+  });
+  it("live_paid: PAID REST call with invalid input still returns 400 before settling", async () => {
+    const spy = vi.fn(async () => Response.json({ isValid: true }));
+    vi.stubGlobal("fetch", spy);
+    const payload = { x402Version: 2, accepted: { scheme: "exact", network: "eip155:8453", amount: "10000", payTo: LIVE.X402_PAY_TO_BASE }, payload: { signature: "0xsig" } };
+    expect((await rest("calculate_net30_ar_recovery", {}, LIVE, { "payment-signature": b64encode(JSON.stringify(payload)) })).status).toBe(400);
+    expect(spy).not.toHaveBeenCalled();
   });
   it("live_paid: MCP tools/call without payment returns 402; free tools still work", async () => {
     const { res, j } = await toolCall("calculate_net30_ar_recovery", arArgs, LIVE);
@@ -310,7 +317,7 @@ describe("x402 modes", () => {
     const body = (await res.json()) as any;
     expect(body._x402).toMatchObject({ mode: "live_paid", settled: true });
     expect(JSON.parse(b64decode(res.headers.get("payment-response")!)).transaction).toBe("0xtx");
-    expect(calls).toEqual(["https://x402.org/facilitator/verify", "https://x402.org/facilitator/settle"]);
+    expect(calls).toEqual(["https://facilitator.payai.network/verify", "https://facilitator.payai.network/settle"]);
 
     const m = await toolCall("calculate_net30_ar_recovery", arArgs, LIVE, payload);
     expect(m.res.status).toBe(200);
@@ -366,5 +373,70 @@ describe("self probe", () => {
     const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://down2.example.com/" });
     expect(parsed.readiness_ladder.reachable).toBe(false);
     expect(parsed.trust_score).toBe(0);
+  });
+});
+
+describe("x402 Bazaar discovery + mainnet facilitator", () => {
+  const paid = ["verify_agent_trust_score", "audit_florida_condo_compliance", "calculate_net30_ar_recovery", "batch_cre_underwrite_and_tax"];
+  const decodeHeader = (res: Response) => JSON.parse(b64decode(res.headers.get("payment-required")!));
+
+  it("default facilitator is the public mainnet facilitator", () => {
+    expect(x402Config(undefined).facilitator_url).toBe("https://facilitator.payai.network");
+    expect(x402Config({ X402_FACILITATOR_URL: "https://example.org/f/" }).facilitator_url).toBe("https://example.org/f");
+  });
+
+  it("unpaid POST with no body, {}, or bad content-type returns 402 with bazaar POST discovery (all 4 paid tools)", async () => {
+    for (const tool of paid) {
+      const probes: RequestInit[] = [
+        { method: "POST" },
+        { method: "POST", headers: { "content-type": "application/json" }, body: "{}" },
+        { method: "POST", headers: { "content-type": "application/json" }, body: "not json" },
+        { method: "POST", headers: { "content-type": "application/xml" }, body: "<x/>" },
+      ];
+      for (const init of probes) {
+        const res = await call("/api/tools/" + tool, init, LIVE);
+        expect(res.status, tool).toBe(402);
+        const body = (await res.json()) as any;
+        const hdr = decodeHeader(res);
+        expect(hdr).toEqual(body);
+        const bz = body.extensions.bazaar;
+        expect(bz.info.input).toMatchObject({ type: "http", method: "POST", bodyType: "json" });
+        expect(typeof bz.info.input.body).toBe("object");
+        expect(bz.info.output.type).toBe("json");
+        expect(bz.info.output.example.tool).toBe(tool);
+        expect(bz.schema.$schema).toBe("https://json-schema.org/draft/2020-12/schema");
+        expect(bz.schema.required).toContain("input");
+        expect(bz.schema.properties.input.properties.type.const).toBe("http");
+        expect(body.accepts.map((a: any) => a.network)).toEqual(["eip155:8453", "solana:5eykt4UsFv8P8NJdTREpY1vzqKqZKvdp"]);
+        expect(body.accepts[1].extra.feePayer).toBe("CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727eKww");
+      }
+    }
+  });
+
+  it("unpaid GET with no query params returns 402 with bazaar GET discovery (all 4 paid tools)", async () => {
+    for (const tool of paid) {
+      const res = await call("/api/tools/" + tool, { method: "GET" }, LIVE);
+      expect(res.status, tool).toBe(402);
+      const bz = ((await res.json()) as any).extensions.bazaar;
+      expect(bz.info.input.type).toBe("http");
+      expect(bz.info.input.method).toBe("GET");
+      expect(typeof bz.info.input.queryParams).toBe("object");
+      expect(bz.schema.properties.input.properties.method.enum).toContain("GET");
+      expect(decodeHeader(res).extensions.bazaar).toEqual(bz);
+    }
+  });
+
+  it("unpaid MCP tools/call returns 402 with bazaar MCP discovery", async () => {
+    const { res, j } = await toolCall("batch_cre_underwrite_and_tax", {}, LIVE);
+    expect(res.status).toBe(402);
+    expect(j.extensions.bazaar.info.input).toMatchObject({ type: "mcp", toolName: "batch_cre_underwrite_and_tax", transport: "streamable-http" });
+    expect(j.extensions.bazaar.info.input.inputSchema.type).toBe("object");
+    expect(decodeHeader(res).extensions.bazaar.info.input.type).toBe("mcp");
+  });
+
+  it("unknown tool is still 404 and free tools are unaffected in live mode", async () => {
+    expect((await call("/api/tools/nope", { method: "POST" }, LIVE)).status).toBe(404);
+    const free = await rest("calculate_fl_amendment3_cap", { starting_value: 5000000 }, LIVE);
+    expect(free.status).toBe(200);
   });
 });
