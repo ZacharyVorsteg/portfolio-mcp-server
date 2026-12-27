@@ -1,0 +1,22 @@
+{
+  "name": "portfolio-mcp-server",
+  "version": "1.0.0",
+  "description": "Public, zero-auth, read-only remote MCP server for Zachary Vorsteg's Palm Beach County portfolio: verified 2026-2027 Florida CRE, aviation and marine tax calculators.",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "wrangler dev",
+    "build": "wrangler deploy --dry-run --outdir dist",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.23.0",
+    "@cloudflare/workers-types": "^5.20261223.1",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2",
+    "wrangler": "^4.177.0"
+  }
+}
