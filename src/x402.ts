@@ -27,7 +27,7 @@ export const PAYAI_SOLANA_FEE_PAYER = "CjNFTjvBhbJJd2B5ePPMHRLx1ELZpa8dwQgGL727e
 
 /** Paid tools and standard prices in USD. */
 export const PAID_TOOLS: Record<string, { price_usd: number; description: string }> = {
-  verify_agent_trust_score: { price_usd: 0.01, description: "Live bounded probe of an MCP/agent endpoint returning a 0-100 Proven Plaza Trust Score." },
+  verify_agent_trust_score: { price_usd: 0.01, description: "Live bounded probe of a public MCP/agent endpoint returning a 0-100 technical readiness score (Public Endpoint & MCP Readiness Check)." },
   audit_florida_condo_compliance: { price_usd: 0.02, description: "Deterministic 2026-2027 Florida condo statutory compliance audit (SIRS, milestone, 25+ unit website, estoppels)." },
   calculate_net30_ar_recovery: { price_usd: 0.01, description: "Deterministic B2B Net-30 AR trapped working capital, carrying cost and DSO-reduction scenarios." },
   batch_cre_underwrite_and_tax: { price_usd: 0.05, description: "Ranked side-by-side underwriting of 2-15 CRE properties with 2027 Amendment 3 and FL rent-tax impact." },

@@ -209,23 +209,28 @@ describe("trust score probe", () => {
       return new Response("ok");
     }));
     const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://good.example.com/mcp", agent_id: "erc8004:1" });
-    expect(parsed.trust_score).toBe(100);
-    expect(parsed.grade).toBe("A");
+    expect(parsed.readiness_score).toBe(100);
     expect(parsed.tool_count).toBe(2);
     expect(parsed.agent_id).toBe("erc8004:1");
     expect(parsed.readiness_ladder).toEqual({ reachable: true, mcp_valid: true, x402_ready: true, metadata_complete: true });
     expect(parsed._x402.standard_price_usd).toBe(0.01);
-    expect(parsed._attribution.next_step.url).toBe("https://provenplaza.com/");
+    expect(parsed.grade).toBeUndefined();
+    expect(parsed.trust_score).toBeUndefined();
+    // Neutral framing: no Proven Plaza branding, no letter grade, no brokerage license in the probe output.
+    const text = JSON.stringify(parsed);
+    expect(text).not.toMatch(/proven ?plaza/i);
+    expect(text).not.toMatch(/SL3603483|Cornerstone/);
+    expect(text).not.toMatch(/free during preview/);
+    expect(parsed._attribution.check).toContain("Public Endpoint & MCP Readiness Check");
   });
-  it("scores an unreachable host 0 / F", async () => {
+  it("scores an unreachable host 0", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: any) => {
       const url = String(input);
       if (url.startsWith("https://cloudflare-dns.com/dns-query")) return Response.json({ Status: 0, Answer: [{ type: 1, data: "93.184.216.34" }] });
       throw new TypeError("connection refused");
     }));
     const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://down.example.com/" });
-    expect(parsed.trust_score).toBe(0);
-    expect(parsed.grade).toBe("F");
+    expect(parsed.readiness_score).toBe(0);
     expect(parsed.readiness_ladder.reachable).toBe(false);
   });
 });
@@ -355,14 +360,13 @@ describe("x402 modes", () => {
 });
 
 describe("self probe", () => {
-  it("probing this server's own hostname runs in-process and scores A", async () => {
+  it("probing this server's own hostname runs in-process and scores 90 or more", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("cf 522", { status: 522 })));
     const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://mcp.zachvorsteg.com/mcp" });
     expect(parsed.probe_transport).toMatch(/in_process/);
     expect(parsed.tool_count).toBe(9);
     expect(parsed.readiness_ladder).toEqual({ reachable: true, mcp_valid: true, x402_ready: true, metadata_complete: true });
-    expect(parsed.trust_score).toBeGreaterThanOrEqual(90);
-    expect(parsed.grade).toBe("A");
+    expect(parsed.readiness_score).toBeGreaterThanOrEqual(90);
   });
   it("Cloudflare 52x statuses do not count as reachable", async () => {
     vi.stubGlobal("fetch", vi.fn(async (input: any) => {
@@ -372,7 +376,7 @@ describe("self probe", () => {
     }));
     const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://down2.example.com/" });
     expect(parsed.readiness_ladder.reachable).toBe(false);
-    expect(parsed.trust_score).toBe(0);
+    expect(parsed.readiness_score).toBe(0);
   });
 });
 
@@ -438,5 +442,20 @@ describe("x402 Bazaar discovery + mainnet facilitator", () => {
     expect((await call("/api/tools/nope", { method: "POST" }, LIVE)).status).toBe(404);
     const free = await rest("calculate_fl_amendment3_cap", { starting_value: 5000000 }, LIVE);
     expect(free.status).toBe(200);
+  });
+});
+
+describe("neutral readiness check copy", () => {
+  it("tool descriptions and OpenAPI carry no Proven Plaza branding, letter grades or stale preview pricing", async () => {
+    const list = await (await call("/mcp", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} }) })).text();
+    const oa = await (await call("/openapi.json")).text();
+    const wk = await (await call("/.well-known/mcp.json")).text();
+    const x = await (await call("/.well-known/x402")).text();
+    for (const body of [list, oa, wk, x]) {
+      expect(body).not.toMatch(/proven ?plaza/i);
+      if (body !== oa) expect(body).not.toMatch(/free during preview/);
+      expect(body).not.toMatch(/grade A-F/);
+    }
+    expect(oa).toContain("Public Endpoint & MCP Readiness Check");
   });
 });

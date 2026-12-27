@@ -1,4 +1,4 @@
-// Live, bounded probe behind verify_agent_trust_score (powers provenplaza.com).
+// Live, bounded probe behind verify_agent_trust_score: a neutral Public Endpoint & MCP Readiness Check.
 import { ProbeTargetError, assertPublicDns, validateProbeUrl } from "./ssrf";
 
 export const PROBE_TIMEOUT_MS = 4000;
@@ -14,7 +14,7 @@ export function setInternalHandler(h: InternalHandler) {
 const UNREACHABLE_STATUSES = new Set([521, 522, 523, 525, 530]);
 const isSelf = (u: URL) => SELF_HOSTS.has(u.hostname.toLowerCase()) && internalHandler !== null;
 
-const UA = "ProvenPlaza-TrustProbe/1.0 (+https://provenplaza.com; https://mcp.zachvorsteg.com)";
+const UA = "ZachVorsteg-MCP-ReadinessCheck/1.0 (+https://mcp.zachvorsteg.com)";
 
 export interface FetchResult {
   ok: boolean;
@@ -124,8 +124,7 @@ export interface TrustProbeResult {
   endpoint_url: string;
   origin: string;
   agent_id: string | null;
-  trust_score: number;
-  grade: "A" | "B" | "C" | "D" | "F";
+  readiness_score: number;
   readiness_ladder: { reachable: boolean; mcp_valid: boolean; x402_ready: boolean; metadata_complete: boolean };
   latency_ms: number | null;
   tool_count: number | null;
@@ -133,14 +132,6 @@ export interface TrustProbeResult {
   score_breakdown: Record<string, number>;
   checks: Record<string, unknown>;
   recommendations: string[];
-}
-
-export function gradeFor(score: number): TrustProbeResult["grade"] {
-  if (score >= 90) return "A";
-  if (score >= 75) return "B";
-  if (score >= 60) return "C";
-  if (score >= 40) return "D";
-  return "F";
 }
 
 function x402ManifestCheck(r: FetchResult) {
@@ -172,7 +163,7 @@ export async function probeAgent(endpointUrl: string, agentId?: string): Promise
     safeFetch(origin + "/.well-known/x402"),
     safeFetch(origin + "/llms.txt", { accept: "text/plain, */*" }),
     safeFetch(origin + "/openapi.json"),
-    safeFetch(mcpCandidates[0], mcpPost("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "provenplaza-trust-probe", version: "1.0" } }, 1)),
+    safeFetch(mcpCandidates[0], mcpPost("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "zachvorsteg-mcp-readiness-check", version: "1.0" } }, 1)),
   ]);
 
   // Reachability: any HTTP response (even 4xx/405) proves the HTTPS origin answered.
@@ -188,7 +179,7 @@ export async function probeAgent(endpointUrl: string, agentId?: string): Promise
   let initRpc = parseRpc(initRes.body);
   const initOk = (rpc: Record<string, unknown> | undefined) => isObj(rpc?.result) && (typeof (rpc!.result as Record<string, unknown>).protocolVersion === "string" || isObj((rpc!.result as Record<string, unknown>).serverInfo));
   if (!initOk(initRpc) && mcpCandidates.length > 1) {
-    const alt = await safeFetch(mcpCandidates[1], mcpPost("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "provenplaza-trust-probe", version: "1.0" } }, 1));
+    const alt = await safeFetch(mcpCandidates[1], mcpPost("initialize", { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "zachvorsteg-mcp-readiness-check", version: "1.0" } }, 1));
     const altRpc = parseRpc(alt.body);
     if (initOk(altRpc)) {
       initRes = alt;
@@ -255,8 +246,7 @@ export async function probeAgent(endpointUrl: string, agentId?: string): Promise
     endpoint_url: u.toString(),
     origin,
     agent_id: agentId ?? null,
-    trust_score: score,
-    grade: gradeFor(score),
+    readiness_score: score,
     readiness_ladder: { reachable, mcp_valid: mcpValid, x402_ready: x402Ready, metadata_complete: metadataComplete },
     latency_ms: latency,
     tool_count: tools !== undefined ? tools.length : null,
