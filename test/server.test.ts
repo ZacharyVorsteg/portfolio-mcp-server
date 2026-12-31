@@ -350,6 +350,21 @@ describe("HTTP discovery, REST, CORS", () => {
     expect(await (await call("/health")).json()).toMatchObject({ status: "ok", version: "1.1.0", protocol: "2025-03-26", tools: 9 });
     expect((await call("/missing")).status).toBe(404);
   });
+  it("served discovery, metadata and tool descriptions omit retired vorstegsoftware.com hosts", async () => {
+    const paths = ["/", "/llms.txt", "/openapi.json", "/.well-known/mcp.json", "/.well-known/x402", "/health", "/api/tools"];
+    const bodies = await Promise.all(paths.map(async (p) => (await call(p)).text()));
+    const tools = JSON.stringify(await (await rpc({ jsonrpc: "2.0", id: 1, method: "tools/list" })).json());
+    const resources = JSON.stringify(await (await rpc({ jsonrpc: "2.0", id: 2, method: "resources/list" })).json());
+    const directory = JSON.stringify(await (await rpc({ jsonrpc: "2.0", id: 3, method: "resources/read", params: { uri: "portfolio://directory" } })).json());
+    const all = [...bodies, tools, resources, directory].join("\n").toLowerCase();
+    expect(all).not.toContain("vorstegsoftware.com");
+    expect(all).toContain("https://mcp.zachvorsteg.com/mcp");
+    expect(all).toContain("https://zacharyvorsteg.com");
+    const condo = JSON.parse(((await (await rpc({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "audit_florida_condo_compliance", arguments: { unit_count: 48, habitable_stories: 6, year_built: 1984, coastal_within_3_miles: true, has_website: false, sirs_completed: false, milestone_completed: false } } })).json()) as any).result.content[0].text);
+    expect(condo._attribution.specialist_url).toBe("https://customlab.ai/");
+    expect(condo._attribution.canonical_url).toBe("https://zacharyvorsteg.com");
+    expect(JSON.stringify(condo).toLowerCase()).not.toContain("vorstegsoftware.com");
+  });
   it("CORS preflight", async () => {
     const r = await call("/mcp", { method: "OPTIONS", headers: { origin: "https://example.com", "access-control-request-method": "POST" } });
     expect(r.status).toBe(204);

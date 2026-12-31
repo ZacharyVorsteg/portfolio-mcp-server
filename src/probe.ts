@@ -5,7 +5,7 @@ export const PROBE_TIMEOUT_MS = 4000;
 const MAX_PROBE_BYTES = 256 * 1024;
 const MAX_REDIRECTS = 3;
 /** Hostnames served by this Worker. Cloudflare returns 522 for a Worker's subrequest to its own zone, so these are probed in-process. */
-export const SELF_HOSTS = new Set(["mcp.zachvorsteg.com", "mcp.vorstegsoftware.com", "mcp.zacharyvorsteg.com", "portfolio-mcp-server.zvorsteg1.workers.dev"]);
+export const SELF_HOSTS = new Set(["mcp.zachvorsteg.com", "mcp.zacharyvorsteg.com", "portfolio-mcp-server.zvorsteg1.workers.dev"]);
 type InternalHandler = (req: Request) => Promise<Response>;
 let internalHandler: InternalHandler | null = null;
 export function setInternalHandler(h: InternalHandler) {

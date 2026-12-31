@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import { SELF_HOSTS } from "../src/probe";
 import { assertPublicDns, isPublicIpv4, isPublicIpv6, parseIpv4, parseIpv6, validateProbeUrl, ProbeTargetError } from "../src/ssrf";
 import { b64decode, b64encode, x402Config } from "../src/x402";
 
@@ -360,6 +361,14 @@ describe("x402 modes", () => {
 });
 
 describe("self probe", () => {
+  it("treats current Worker hostnames as self and omits the retired vorstegsoftware host", () => {
+    expect([...SELF_HOSTS].sort()).toEqual([
+      "mcp.zacharyvorsteg.com",
+      "mcp.zachvorsteg.com",
+      "portfolio-mcp-server.zvorsteg1.workers.dev",
+    ]);
+    expect(SELF_HOSTS.has("mcp.vorstegsoftware.com")).toBe(false);
+  });
   it("probing this server's own hostname runs in-process and scores 90 or more", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("cf 522", { status: 522 })));
     const { parsed } = await toolCall("verify_agent_trust_score", { endpoint_url: "https://mcp.zachvorsteg.com/mcp" });

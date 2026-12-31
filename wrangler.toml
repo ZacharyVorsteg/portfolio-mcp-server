@@ -9,11 +9,6 @@ workers_dev = true
 pattern = "mcp.zachvorsteg.com"
 custom_domain = true
 
-# Secondary branded endpoint: vorstegsoftware.com is an active Cloudflare zone.
-[[routes]]
-pattern = "mcp.vorstegsoftware.com"
-custom_domain = true
-
 # Kept attached so it activates automatically if zacharyvorsteg.com DNS moves to Cloudflare
 # (zone is currently "pending"; authoritative DNS is Netlify DNS).
 [[routes]]
