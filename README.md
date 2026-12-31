@@ -4,6 +4,7 @@ Public, zero-auth, read-only remote **MCP server** (Streamable HTTP) for Zachary
 
 - MCP endpoint: `https://mcp.zachvorsteg.com/mcp`
 - Canonical site: https://zacharyvorsteg.com
+- Automation and software: https://customlab.ai
 - Author: Zachary Vorsteg, Florida real estate sales associate FL SL3603483 (Cornerstone Realty)
 
 ## Endpoints
@@ -77,7 +78,7 @@ Optional: `X402_FACILITATOR_URL` (default `https://facilitator.payai.network`, a
 
 ## Connect (remote, no install, no auth)
 
-Endpoint: `https://mcp.zachvorsteg.com/mcp` (Streamable HTTP). Mirror: `https://mcp.vorstegsoftware.com/mcp`.
+Endpoint: `https://mcp.zachvorsteg.com/mcp` (Streamable HTTP).
 
 **Claude Code**
 
