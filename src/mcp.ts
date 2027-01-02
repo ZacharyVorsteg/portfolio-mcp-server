@@ -2,7 +2,7 @@ import { countyTable } from "./counties";
 import { APPS, SPECIALISTS } from "./directory";
 import { AIRCRAFT, AIRPORTS } from "./engines/aircraft";
 import { VESSEL_CLASSES } from "./engines/marine";
-import { ToolInputError, VERSION, errorAttribution, runTool, toolList } from "./tools";
+import { ToolInputError, VERSION, errorAttribution, runTool, toolList, getTool } from "./tools";
 
 export const LATEST_PROTOCOL = "2025-03-26";
 export const SUPPORTED_PROTOCOLS = ["2025-03-26", "2024-11-05"];
@@ -178,7 +178,8 @@ export async function handleRpc(msg: unknown, opts: RpcOptions = {}): Promise<un
       if (!isRecord(m.params)) return err(id, -32602, "Invalid params: 'params' object with 'name' is required");
       const name = params.name;
       if (typeof name !== "string") return err(id, -32602, "Invalid params: 'name' is required");
-      if (opts.directory && DIRECTORY_HIDDEN_TOOLS.has(name)) return err(id, -32602, "Unknown tool '" + name + "'. Available: " + toolList().filter((t) => !DIRECTORY_HIDDEN_TOOLS.has(t.name)).map((t) => t.name).join(", ") + ".");
+      if (opts.directory && (DIRECTORY_HIDDEN_TOOLS.has(name) || !getTool(name)))
+        return err(id, -32602, "Unknown tool '" + name + "'. Available: " + toolList().filter((t) => !DIRECTORY_HIDDEN_TOOLS.has(t.name)).map((t) => t.name).join(", ") + ".");
       if (params.arguments !== undefined && !isRecord(params.arguments))
         return err(id, -32602, "Invalid params: 'arguments' must be an object");
       try {
@@ -214,10 +215,10 @@ export async function handleRpc(msg: unknown, opts: RpcOptions = {}): Promise<un
 
 export const MAX_BATCH = 20;
 
-export async function handleRpcPayload(payload: unknown, opts: RpcOptions = {}): Promise<{ body: unknown | undefined }> {
+export async function handleRpcPayload(payload: unknown, opts: RpcOptions = {}): Promise<{ body: unknown | undefined; rejected?: boolean }> {
   if (Array.isArray(payload)) {
     if (payload.length === 0) return { body: err(null, -32600, "Invalid Request") };
-    if (payload.length > MAX_BATCH) return { body: err(null, -32600, "Batch too large: at most " + MAX_BATCH + " messages") };
+    if (payload.length > MAX_BATCH) return { body: err(null, -32600, "Batch too large: at most " + MAX_BATCH + " messages"), rejected: true };
     if (payload.some((x) => isRecord(x) && x.method === "initialize"))
       return { body: err(null, -32600, "Invalid Request: initialize must not be batched") };
     const responses = (await Promise.all(payload.map((m) => handleRpc(m, opts)))).filter((r) => r !== undefined);

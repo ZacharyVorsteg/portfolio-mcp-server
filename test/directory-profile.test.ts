@@ -71,3 +71,44 @@ describe("directory profile at /mcp/directory exposes only free tools", () => {
     expect(j.entries[0].data._meta["com.pulsemcp/remotes"][0].cost).toBe("free");
   });
 });
+
+describe("directory profile hardening (Codex round 1)", () => {
+  it("unknown tool names do not reveal paid-tier tool names", async () => {
+    const j = (await (await rpc("/mcp/directory", { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "typo", arguments: {} } }, LIVE)).json()) as any;
+    expect(j.error?.code).toBe(-32602);
+    for (const p of PAID) expect(j.error.message).not.toContain(p);
+  });
+
+  it("rejects unknown MCP-Protocol-Version values with HTTP 400, accepts known revisions", async () => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const bad = await call("/mcp/directory", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-99-99" }, body });
+    expect(bad.status).toBe(400);
+    for (const v of ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"]) {
+      const ok = await call("/mcp/directory", { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": v }, body });
+      expect(ok.status, v).toBe(200);
+    }
+  });
+
+  it("rejects disallowed browser Origins, allows no Origin and AI client origins", async () => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" });
+    const h = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, origin: "https://evil.example" }, body })).status).toBe(403);
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, origin: "null" }, body })).status).toBe(403);
+    expect((await call("/mcp/directory", { method: "POST", headers: h, body })).status).toBe(200);
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, origin: "https://claude.ai" }, body })).status).toBe(200);
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, origin: "https://chatgpt.com" }, body })).status).toBe(200);
+  });
+
+  it("returns HTTP 400 for an oversized notification-only batch", async () => {
+    const batch = Array.from({ length: 21 }, () => ({ jsonrpc: "2.0", method: "notifications/initialized" }));
+    const res = await rpc("/mcp/directory", batch);
+    expect(res.status).toBe(400);
+  });
+
+  it("catalog descriptions do not advertise tools missing from the directory endpoint", async () => {
+    const j = (await (await call("/.well-known/ai-catalog.json")).json()) as any;
+    const d = j.entries[0].description + " " + j.entries[0].data.description;
+    expect(d).not.toMatch(/condo|Net-30|paid/i);
+    expect(j.entries[0].data.description.length).toBeLessThanOrEqual(100);
+  });
+});

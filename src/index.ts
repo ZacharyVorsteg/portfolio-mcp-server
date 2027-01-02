@@ -30,13 +30,13 @@ const AI_CATALOG = {
       "identifier": "urn:air:zachvorsteg.com:mcp:portfolio-mcp-server",
       "type": "application/mcp-server-card+json",
       "displayName": "Zachary Vorsteg Portfolio MCP",
-      "description": "Zero-auth Florida CRE, tax, aviation, marine, condo and Net-30 AR calculators. The directory endpoint exposes only the free tools.",
+      "description": "Free Florida CRE, property tax, aircraft hangar and boat slip calculators.",
       "data": {
         "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
         "name": "com.zachvorsteg/portfolio-mcp-server",
         "version": "1.1.0",
         "title": "Zachary Vorsteg Portfolio MCP",
-        "description": "Zero-auth Florida CRE, tax, aviation, marine, condo and Net-30 AR calculators. The directory endpoint exposes only the free tools.",
+        "description": "Free Florida CRE, property tax, aircraft hangar and boat slip calculators.",
         "websiteUrl": "https://mcp.zachvorsteg.com/",
         "remotes": [
           {
@@ -63,6 +63,27 @@ const AI_CATALOG = {
 };
 
 const MAX_BODY_BYTES = 64 * 1024;
+
+/** Protocol revisions the directory profile accepts in the MCP-Protocol-Version header. */
+const DIRECTORY_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
+/**
+ * Origin policy for the directory profile (DNS-rebinding protection). Requests without an Origin header
+ * (server-side MCP clients) are allowed. Browser origins are allowed only for this server itself and for
+ * the AI clients that host directory connectors.
+ */
+function directoryOriginAllowed(origin: string, selfOrigin: string): boolean {
+  if (origin === selfOrigin) return true;
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:") return false;
+  const h = u.hostname.toLowerCase();
+  return ["claude.ai", "claude.com", "anthropic.com", "chatgpt.com", "openai.com", "oaistatic.com"].some((d) => h === d || h.endsWith("." + d));
+}
 
 /** Free-only MCP endpoint for directory listings (Claude, ChatGPT, PulseMCP). */
 export const DIRECTORY_MCP_PATH = "/mcp/directory";
@@ -203,7 +224,9 @@ function withLive(tool: string, result: Record<string, unknown>, settlement: Rec
 async function handleMcpPost(request: Request, pay: PayState, directory = false): Promise<Response> {
   const pv = request.headers.get("mcp-protocol-version");
   // Later revisions (2025-06-18, 2025-11-25) are accepted; this server answers with JSON either way.
-  if (pv && !SUPPORTED_PROTOCOLS.includes(pv) && !/^2025-\d{2}-\d{2}$/.test(pv)) {
+  // The directory profile accepts only known revisions, as the transport spec requires (HTTP 400 otherwise).
+  const pvOk = directory ? !pv || DIRECTORY_PROTOCOLS.includes(pv) : !pv || SUPPORTED_PROTOCOLS.includes(pv) || /^2025-\d{2}-\d{2}$/.test(pv);
+  if (!pvOk) {
     return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + pv } }, 400);
   }
   if (!isJsonContentType(request)) {
@@ -237,8 +260,9 @@ async function handleMcpPost(request: Request, pay: PayState, directory = false)
     if (g.settlement) pay.responseHeaders["PAYMENT-RESPONSE"] = b64encode(JSON.stringify(g.settlement));
   }
 
-  const { body: out } = await handleRpcPayload(body.value, { directory });
+  const { body: out, rejected } = await handleRpcPayload(body.value, { directory });
   if (out === undefined) return new Response(null, { status: 202 });
+  if (directory && rejected) return json(out, 400);
   const decorated = decorateRpc(out, paidCalls.map((c) => c.tool), pay, live);
   const res = json(decorated);
   for (const [k, v] of Object.entries(pay.responseHeaders)) res.headers.set(k, v);
@@ -364,6 +388,10 @@ const worker = {
     if (path === DIRECTORY_MCP_PATH) {
       // Free-only directory profile for app directories: the 4 x402 paid-tier tools are not listed or callable,
       // and no payment is ever requested. The full server stays at /mcp.
+      const origin = request.headers.get("origin");
+      if (origin !== null && !directoryOriginAllowed(origin, url.origin)) {
+        return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403), NO_STORE);
+      }
       if (method === "POST") return withCommon(await handleMcpPost(request, { ...pay, cfg: { ...pay.cfg, mode: "preview_free" } }, true), NO_STORE);
       if (method === "GET") {
         const accept = (request.headers.get("accept") ?? "").toLowerCase();
