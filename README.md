@@ -133,3 +133,13 @@ In Claude (web/desktop) you can also use Settings, Connectors, Add custom connec
 ## Listings
 
 - Glama: https://glama.ai/mcp/servers/ZacharyVorsteg/portfolio-mcp-server
+
+## Directory profile (free-only endpoint)
+
+`POST https://mcp.zachvorsteg.com/mcp/directory` is a free-only MCP endpoint for app directories (Claude Connectors Directory, ChatGPT apps directory, PulseMCP).
+
+- `tools/list` returns only the 5 free tools. The 4 x402 paid-tier tools (`verify_agent_trust_score`, `audit_florida_condo_compliance`, `calculate_net30_ar_recovery`, `batch_cre_underwrite_and_tax`) are not listed, and calling one returns a JSON-RPC `-32602` unknown-tool error. It never returns HTTP 402, whatever the x402 mode.
+- `initialize` returns neutral instructions without the citation request.
+- The full server at `/mcp` is unchanged, including the paid tier.
+- `GET https://mcp.zachvorsteg.com/.well-known/ai-catalog.json` serves the PulseMCP AI catalog, which points at `/mcp/directory`.
+- Privacy policy: https://zacharyvorsteg.com/privacy/ (see the MCP server section).

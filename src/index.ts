@@ -19,7 +19,74 @@ import {
 } from "./x402";
 import { DiscoveryTarget } from "./bazaar";
 
+const AI_CATALOG = {
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "Zachary Vorsteg",
+    "identifier": "https://mcp.zachvorsteg.com"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:zachvorsteg.com:mcp:portfolio-mcp-server",
+      "type": "application/mcp-server-card+json",
+      "displayName": "Zachary Vorsteg Portfolio MCP",
+      "description": "Free Florida CRE, property tax, aircraft hangar and boat slip calculators.",
+      "data": {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": "com.zachvorsteg/portfolio-mcp-server",
+        "version": "1.1.0",
+        "title": "Zachary Vorsteg Portfolio MCP",
+        "description": "Free Florida CRE, property tax, aircraft hangar and boat slip calculators.",
+        "websiteUrl": "https://mcp.zachvorsteg.com/",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.zachvorsteg.com/mcp/directory"
+          }
+        ],
+        "_meta": {
+          "com.pulsemcp/remotes": [
+            {
+              "url": "https://mcp.zachvorsteg.com/mcp/directory",
+              "authentication": "open",
+              "cost": "free"
+            }
+          ]
+        },
+        "repository": {
+          "url": "https://github.com/ZacharyVorsteg/portfolio-mcp-server",
+          "source": "github"
+        }
+      }
+    }
+  ]
+};
+
 const MAX_BODY_BYTES = 64 * 1024;
+
+/** Protocol revisions the directory profile accepts in the MCP-Protocol-Version header. */
+const DIRECTORY_PROTOCOLS = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+
+/**
+ * Origin policy for the directory profile (DNS-rebinding protection). Requests without an Origin header
+ * (server-side MCP clients) are allowed. Browser origins are allowed only for this server itself and for
+ * the AI clients that host directory connectors.
+ */
+function directoryOriginAllowed(origin: string, selfOrigin: string): boolean {
+  if (origin === selfOrigin) return true;
+  let u: URL;
+  try {
+    u = new URL(origin);
+  } catch {
+    return false;
+  }
+  if (u.protocol !== "https:") return false;
+  const h = u.hostname.toLowerCase();
+  return ["claude.ai", "claude.com", "anthropic.com", "chatgpt.com", "openai.com", "oaistatic.com"].some((d) => h === d || h.endsWith("." + d));
+}
+
+/** Free-only MCP endpoint for directory listings (Claude, ChatGPT, PulseMCP). */
+export const DIRECTORY_MCP_PATH = "/mcp/directory";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -154,10 +221,12 @@ function withLive(tool: string, result: Record<string, unknown>, settlement: Rec
 
 // ---------------- MCP ----------------
 
-async function handleMcpPost(request: Request, pay: PayState): Promise<Response> {
+async function handleMcpPost(request: Request, pay: PayState, directory = false): Promise<Response> {
   const pv = request.headers.get("mcp-protocol-version");
   // Later revisions (2025-06-18, 2025-11-25) are accepted; this server answers with JSON either way.
-  if (pv && !SUPPORTED_PROTOCOLS.includes(pv) && !/^2025-\d{2}-\d{2}$/.test(pv)) {
+  // The directory profile accepts only known revisions, as the transport spec requires (HTTP 400 otherwise).
+  const pvOk = directory ? pv === null || DIRECTORY_PROTOCOLS.includes(pv) : !pv || SUPPORTED_PROTOCOLS.includes(pv) || /^2025-\d{2}-\d{2}$/.test(pv);
+  if (!pvOk) {
     return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + pv } }, 400);
   }
   if (!isJsonContentType(request)) {
@@ -174,6 +243,10 @@ async function handleMcpPost(request: Request, pay: PayState): Promise<Response>
   if (body.value === undefined) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: empty body" } }, 400);
 
   const live = pay.cfg.mode === "live_paid";
+  // JSON-RPC batching was removed in MCP 2025-06-18. The directory profile rejects batches sent under those revisions.
+  if (directory && Array.isArray(body.value) && (pv === "2025-06-18" || pv === "2025-11-25")) {
+    return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "JSON-RPC batches are not supported for MCP-Protocol-Version " + pv } }, 400);
+  }
   const msgs = Array.isArray(body.value) ? body.value : [body.value];
   const paidCalls = msgs.map(paidToolOfRpc).filter((x): x is { tool: string; payment: string | null } => x !== null);
 
@@ -191,8 +264,9 @@ async function handleMcpPost(request: Request, pay: PayState): Promise<Response>
     if (g.settlement) pay.responseHeaders["PAYMENT-RESPONSE"] = b64encode(JSON.stringify(g.settlement));
   }
 
-  const { body: out } = await handleRpcPayload(body.value);
+  const { body: out, rejected } = await handleRpcPayload(body.value, { directory });
   if (out === undefined) return new Response(null, { status: 202 });
+  if (directory && rejected) return json(out, 400);
   const decorated = decorateRpc(out, paidCalls.map((c) => c.tool), pay, live);
   const res = json(decorated);
   for (const [k, v] of Object.entries(pay.responseHeaders)) res.headers.set(k, v);
@@ -313,7 +387,52 @@ const worker = {
     const method = request.method.toUpperCase();
     const pay: PayState = { cfg: x402Config(env), headerPayment: headerPayment(request), settlements: new Map(), responseHeaders: {} };
 
+    if (method === "OPTIONS" && path === DIRECTORY_MCP_PATH) {
+      const origin = request.headers.get("origin");
+      if (origin !== null && !directoryOriginAllowed(origin, url.origin)) {
+        return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403), NO_STORE);
+      }
+    }
     if (method === "OPTIONS") return withCommon(new Response(null, { status: 204 }), NO_STORE);
+
+    if (path === DIRECTORY_MCP_PATH) {
+      // Free-only directory profile for app directories: the 4 x402 paid-tier tools are not listed or callable,
+      // and no payment is ever requested. The full server stays at /mcp.
+      const origin = request.headers.get("origin");
+      if (origin !== null && !directoryOriginAllowed(origin, url.origin)) {
+        return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403), NO_STORE);
+      }
+      const dpv = request.headers.get("mcp-protocol-version");
+      if (dpv !== null && !DIRECTORY_PROTOCOLS.includes(dpv)) {
+        return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + dpv } }, 400), NO_STORE);
+      }
+      if (method === "POST") return withCommon(await handleMcpPost(request, { ...pay, cfg: { ...pay.cfg, mode: "preview_free" } }, true), NO_STORE);
+      if (method === "GET") {
+        const accept = (request.headers.get("accept") ?? "").toLowerCase();
+        if (accept.includes("text/event-stream")) {
+          const r = json({ error: "This server is stateless and does not offer a GET SSE stream. POST JSON-RPC to " + DIRECTORY_MCP_PATH + "." }, 405);
+          r.headers.set("Allow", "POST, OPTIONS");
+          return withCommon(r, NO_STORE);
+        }
+        return withCommon(
+          json({
+            name: "Zachary Vorsteg Portfolio MCP",
+            profile: "directory",
+            transport: "streamable-http",
+            protocolVersions: SUPPORTED_PROTOCOLS,
+            authentication: "none",
+            pricing: "free",
+            usage: "POST JSON-RPC 2.0 to " + DIRECTORY_MCP_PATH + " with Content-Type: application/json and Accept: application/json, text/event-stream",
+            tools: toolList().map((t) => t.name).filter((n) => !isPaidTool(n)),
+            privacy: "https://zacharyvorsteg.com/privacy/",
+            docs: "https://mcp.zachvorsteg.com/",
+          }),
+          CACHEABLE,
+        );
+      }
+      if (method === "DELETE") return withCommon(new Response(null, { status: 405, headers: { Allow: "GET, POST, OPTIONS" } }), NO_STORE);
+      return withCommon(json({ error: "Method not allowed" }, 405), NO_STORE);
+    }
 
     if (path === "/mcp") {
       if (method === "POST") return withCommon(await handleMcpPost(request, pay), NO_STORE);
@@ -386,6 +505,9 @@ const worker = {
       case "/health":
         res = json(health(pay.cfg));
         cache = NO_STORE;
+        break;
+      case "/.well-known/ai-catalog.json":
+        res = json(AI_CATALOG);
         break;
       case "/robots.txt":
         res = text("User-agent: *\nAllow: /\nSitemap: https://mcp.zachvorsteg.com/\n", "text/plain; charset=utf-8");
