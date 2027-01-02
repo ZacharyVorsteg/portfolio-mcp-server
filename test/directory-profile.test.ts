@@ -112,3 +112,23 @@ describe("directory profile hardening (Codex round 1)", () => {
     expect(j.entries[0].data.description.length).toBeLessThanOrEqual(100);
   });
 });
+
+describe("directory profile hardening (Codex round 2)", () => {
+  const h = { "content-type": "application/json", accept: "application/json, text/event-stream" };
+  it("rejects an empty protocol version header and a bogus version on GET", async () => {
+    const body = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" });
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, "mcp-protocol-version": "" }, body })).status).toBe(400);
+    expect((await call("/mcp/directory", { method: "GET", headers: { accept: "text/event-stream", "mcp-protocol-version": "bogus" } })).status).toBe(400);
+  });
+  it("rejects JSON-RPC batches under revisions that removed batching, and still accepts legacy batches", async () => {
+    const batch = JSON.stringify([{ jsonrpc: "2.0", id: 1, method: "ping" }]);
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, "mcp-protocol-version": "2025-11-25" }, body: batch })).status).toBe(400);
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, "mcp-protocol-version": "2025-06-18" }, body: batch })).status).toBe(400);
+    expect((await call("/mcp/directory", { method: "POST", headers: { ...h, "mcp-protocol-version": "2025-03-26" }, body: batch })).status).toBe(200);
+  });
+  it("rejects a disallowed Origin on directory preflight", async () => {
+    expect((await call("/mcp/directory", { method: "OPTIONS", headers: { origin: "https://evil.example" } })).status).toBe(403);
+    expect((await call("/mcp/directory", { method: "OPTIONS", headers: { origin: "https://claude.ai" } })).status).toBe(204);
+    expect((await call("/mcp", { method: "OPTIONS", headers: { origin: "https://evil.example" } })).status).toBe(204);
+  });
+});

@@ -225,7 +225,7 @@ async function handleMcpPost(request: Request, pay: PayState, directory = false)
   const pv = request.headers.get("mcp-protocol-version");
   // Later revisions (2025-06-18, 2025-11-25) are accepted; this server answers with JSON either way.
   // The directory profile accepts only known revisions, as the transport spec requires (HTTP 400 otherwise).
-  const pvOk = directory ? !pv || DIRECTORY_PROTOCOLS.includes(pv) : !pv || SUPPORTED_PROTOCOLS.includes(pv) || /^2025-\d{2}-\d{2}$/.test(pv);
+  const pvOk = directory ? pv === null || DIRECTORY_PROTOCOLS.includes(pv) : !pv || SUPPORTED_PROTOCOLS.includes(pv) || /^2025-\d{2}-\d{2}$/.test(pv);
   if (!pvOk) {
     return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + pv } }, 400);
   }
@@ -243,6 +243,10 @@ async function handleMcpPost(request: Request, pay: PayState, directory = false)
   if (body.value === undefined) return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Invalid Request: empty body" } }, 400);
 
   const live = pay.cfg.mode === "live_paid";
+  // JSON-RPC batching was removed in MCP 2025-06-18. The directory profile rejects batches sent under those revisions.
+  if (directory && Array.isArray(body.value) && (pv === "2025-06-18" || pv === "2025-11-25")) {
+    return json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "JSON-RPC batches are not supported for MCP-Protocol-Version " + pv } }, 400);
+  }
   const msgs = Array.isArray(body.value) ? body.value : [body.value];
   const paidCalls = msgs.map(paidToolOfRpc).filter((x): x is { tool: string; payment: string | null } => x !== null);
 
@@ -383,6 +387,12 @@ const worker = {
     const method = request.method.toUpperCase();
     const pay: PayState = { cfg: x402Config(env), headerPayment: headerPayment(request), settlements: new Map(), responseHeaders: {} };
 
+    if (method === "OPTIONS" && path === DIRECTORY_MCP_PATH) {
+      const origin = request.headers.get("origin");
+      if (origin !== null && !directoryOriginAllowed(origin, url.origin)) {
+        return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403), NO_STORE);
+      }
+    }
     if (method === "OPTIONS") return withCommon(new Response(null, { status: 204 }), NO_STORE);
 
     if (path === DIRECTORY_MCP_PATH) {
@@ -394,6 +404,10 @@ const worker = {
       }
       if (method === "POST") return withCommon(await handleMcpPost(request, { ...pay, cfg: { ...pay.cfg, mode: "preview_free" } }, true), NO_STORE);
       if (method === "GET") {
+        const gpv = request.headers.get("mcp-protocol-version");
+        if (gpv !== null && !DIRECTORY_PROTOCOLS.includes(gpv)) {
+          return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + gpv } }, 400), NO_STORE);
+        }
         const accept = (request.headers.get("accept") ?? "").toLowerCase();
         if (accept.includes("text/event-stream")) {
           const r = json({ error: "This server is stateless and does not offer a GET SSE stream. POST JSON-RPC to " + DIRECTORY_MCP_PATH + "." }, 405);
