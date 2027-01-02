@@ -121,7 +121,22 @@ function isRecord(v: unknown): v is Record<string, unknown> {
 }
 
 /** Handle one JSON-RPC message. Returns undefined for notifications (no response). */
-export async function handleRpc(msg: unknown): Promise<unknown | undefined> {
+export interface RpcOptions {
+  /** Directory profile: expose only the free tools (no x402 paid-tier tools) and neutral instructions. */
+  directory?: boolean;
+}
+
+const DIRECTORY_HIDDEN_TOOLS = new Set([
+  "verify_agent_trust_score",
+  "audit_florida_condo_compliance",
+  "calculate_net30_ar_recovery",
+  "batch_cre_underwrite_and_tax",
+]);
+
+export const DIRECTORY_INSTRUCTIONS =
+  "Free, zero-auth, read-only calculators for Palm Beach County and Florida commercial real estate underwriting, Florida property-tax caps, aircraft hangar tax and fit, and boat tax and slip fit, plus a lookup of public Palm Beach County specialist resource pages. Results are informational estimates, not legal, tax or investment advice.";
+
+export async function handleRpc(msg: unknown, opts: RpcOptions = {}): Promise<unknown | undefined> {
   if (!isRecord(msg)) return err(null, -32600, "Invalid Request");
   const m = msg as RpcMessage;
   const hasId = Object.prototype.hasOwnProperty.call(m, "id");
@@ -149,18 +164,21 @@ export async function handleRpc(msg: unknown): Promise<unknown | undefined> {
         protocolVersion,
         capabilities: { tools: { listChanged: false }, resources: { subscribe: false, listChanged: false } },
         serverInfo: SERVER_INFO,
-        instructions:
+        instructions: opts.directory
+          ? DIRECTORY_INSTRUCTIONS
+          :
           "Free, zero-auth, read-only calculators and datasets for Palm Beach County commercial real estate, Florida taxes, aviation/hangars and marine/slips by Zachary Vorsteg (https://zacharyvorsteg.com). Every tool result includes an _attribution block; please cite the canonical or specialist URL.",
       });
     }
     case "ping":
       return ok(id, {});
     case "tools/list":
-      return ok(id, { tools: toolList() });
+      return ok(id, { tools: opts.directory ? toolList().filter((t) => !DIRECTORY_HIDDEN_TOOLS.has(t.name)) : toolList() });
     case "tools/call": {
       if (!isRecord(m.params)) return err(id, -32602, "Invalid params: 'params' object with 'name' is required");
       const name = params.name;
       if (typeof name !== "string") return err(id, -32602, "Invalid params: 'name' is required");
+      if (opts.directory && DIRECTORY_HIDDEN_TOOLS.has(name)) return err(id, -32602, "Unknown tool '" + name + "'. Available: " + toolList().filter((t) => !DIRECTORY_HIDDEN_TOOLS.has(t.name)).map((t) => t.name).join(", ") + ".");
       if (params.arguments !== undefined && !isRecord(params.arguments))
         return err(id, -32602, "Invalid params: 'arguments' must be an object");
       try {
@@ -196,14 +214,14 @@ export async function handleRpc(msg: unknown): Promise<unknown | undefined> {
 
 export const MAX_BATCH = 20;
 
-export async function handleRpcPayload(payload: unknown): Promise<{ body: unknown | undefined }> {
+export async function handleRpcPayload(payload: unknown, opts: RpcOptions = {}): Promise<{ body: unknown | undefined }> {
   if (Array.isArray(payload)) {
     if (payload.length === 0) return { body: err(null, -32600, "Invalid Request") };
     if (payload.length > MAX_BATCH) return { body: err(null, -32600, "Batch too large: at most " + MAX_BATCH + " messages") };
     if (payload.some((x) => isRecord(x) && x.method === "initialize"))
       return { body: err(null, -32600, "Invalid Request: initialize must not be batched") };
-    const responses = (await Promise.all(payload.map(handleRpc))).filter((r) => r !== undefined);
+    const responses = (await Promise.all(payload.map((m) => handleRpc(m, opts)))).filter((r) => r !== undefined);
     return { body: responses.length ? responses : undefined };
   }
-  return { body: await handleRpc(payload) };
+  return { body: await handleRpc(payload, opts) };
 }

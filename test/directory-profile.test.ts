@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import worker from "../src/index";
+
+type Env = Record<string, string>;
+const LIVE: Env = { X402_ENABLED: "true", X402_PAY_TO_BASE: "0x" + "1".repeat(40), X402_PAY_TO_SOLANA: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" };
+const PAID = ["verify_agent_trust_score", "audit_florida_condo_compliance", "calculate_net30_ar_recovery", "batch_cre_underwrite_and_tax"];
+const call = (path: string, init?: RequestInit, env?: Env) => worker.fetch(new Request("https://mcp.zachvorsteg.com" + path, init), env);
+const rpc = (path: string, body: unknown, env?: Env) =>
+  call(path, { method: "POST", headers: { "content-type": "application/json", accept: "application/json, text/event-stream" }, body: JSON.stringify(body) }, env);
+
+describe("directory profile at /mcp/directory exposes only free tools", () => {
+  for (const env of [undefined, LIVE]) {
+    const label = env ? "live_paid" : "preview_free";
+    it(`tools/list returns the 5 free tools and no paid-tier tool (${label})`, async () => {
+      const res = await rpc("/mcp/directory", { jsonrpc: "2.0", id: 1, method: "tools/list" }, env);
+      expect(res.status).toBe(200);
+      const names = ((await res.json()) as any).result.tools.map((t: any) => t.name);
+      expect(names).toHaveLength(5);
+      for (const p of PAID) expect(names).not.toContain(p);
+      expect(JSON.stringify(names)).not.toMatch(/x402/i);
+    });
+
+    it(`calling a paid-tier tool is an unknown-tool error, never a 402 (${label})`, async () => {
+      for (const p of PAID) {
+        const res = await rpc("/mcp/directory", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: p, arguments: {} } }, env);
+        expect(res.status).toBe(200);
+        const j = (await res.json()) as any;
+        expect(j.error?.code).toBe(-32602);
+        expect(j.error?.message).toMatch(/^Unknown tool/);
+      }
+    });
+  }
+
+  it("a paid tool inside a batch is also hidden", async () => {
+    const res = await rpc("/mcp/directory", [
+      { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "calculate_net30_ar_recovery", arguments: {} } },
+      { jsonrpc: "2.0", id: 2, method: "tools/list" },
+    ], LIVE);
+    expect(res.status).toBe(200);
+    const j = (await res.json()) as any[];
+    expect(j[0].error?.code).toBe(-32602);
+    expect(j[1].result.tools).toHaveLength(5);
+  });
+
+  it("free tools still work and initialize uses neutral instructions", async () => {
+    const init = (await (await rpc("/mcp/directory", { jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "t", version: "1" } } })).json()) as any;
+    expect(init.result.instructions).not.toMatch(/please cite|_attribution/);
+    const res = await rpc("/mcp/directory", { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "calculate_fl_amendment3_cap", arguments: { starting_value: 1000000 } } });
+    const j = (await res.json()) as any;
+    expect(j.result?.isError).toBe(false);
+  });
+
+  it("GET /mcp/directory describes the free profile", async () => {
+    const j = (await (await call("/mcp/directory")).json()) as any;
+    expect(j.profile).toBe("directory");
+    expect(j.pricing).toBe("free");
+    expect(j.tools).toHaveLength(5);
+  });
+
+  it("the full /mcp endpoint still lists all 9 tools", async () => {
+    const j = (await (await rpc("/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" })).json()) as any;
+    expect(j.result.tools).toHaveLength(9);
+  });
+
+  it("serves the PulseMCP AI catalog pointing at the free directory endpoint", async () => {
+    const res = await call("/.well-known/ai-catalog.json");
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toMatch(/application\/json/);
+    const j = (await res.json()) as any;
+    expect(j.entries[0].data.remotes[0].url).toBe("https://mcp.zachvorsteg.com/mcp/directory");
+    expect(j.entries[0].data._meta["com.pulsemcp/remotes"][0].cost).toBe("free");
+  });
+});

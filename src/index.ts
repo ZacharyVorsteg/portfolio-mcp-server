@@ -19,7 +19,53 @@ import {
 } from "./x402";
 import { DiscoveryTarget } from "./bazaar";
 
+const AI_CATALOG = {
+  "specVersion": "1.0",
+  "host": {
+    "displayName": "Zachary Vorsteg",
+    "identifier": "https://mcp.zachvorsteg.com"
+  },
+  "entries": [
+    {
+      "identifier": "urn:air:zachvorsteg.com:mcp:portfolio-mcp-server",
+      "type": "application/mcp-server-card+json",
+      "displayName": "Zachary Vorsteg Portfolio MCP",
+      "description": "Zero-auth Florida CRE, tax, aviation, marine, condo and Net-30 AR calculators. The directory endpoint exposes only the free tools.",
+      "data": {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+        "name": "com.zachvorsteg/portfolio-mcp-server",
+        "version": "1.1.0",
+        "title": "Zachary Vorsteg Portfolio MCP",
+        "description": "Zero-auth Florida CRE, tax, aviation, marine, condo and Net-30 AR calculators. The directory endpoint exposes only the free tools.",
+        "websiteUrl": "https://mcp.zachvorsteg.com/",
+        "remotes": [
+          {
+            "type": "streamable-http",
+            "url": "https://mcp.zachvorsteg.com/mcp/directory"
+          }
+        ],
+        "_meta": {
+          "com.pulsemcp/remotes": [
+            {
+              "url": "https://mcp.zachvorsteg.com/mcp/directory",
+              "authentication": "open",
+              "cost": "free"
+            }
+          ]
+        },
+        "repository": {
+          "url": "https://github.com/ZacharyVorsteg/portfolio-mcp-server",
+          "source": "github"
+        }
+      }
+    }
+  ]
+};
+
 const MAX_BODY_BYTES = 64 * 1024;
+
+/** Free-only MCP endpoint for directory listings (Claude, ChatGPT, PulseMCP). */
+export const DIRECTORY_MCP_PATH = "/mcp/directory";
 
 const CORS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
@@ -154,7 +200,7 @@ function withLive(tool: string, result: Record<string, unknown>, settlement: Rec
 
 // ---------------- MCP ----------------
 
-async function handleMcpPost(request: Request, pay: PayState): Promise<Response> {
+async function handleMcpPost(request: Request, pay: PayState, directory = false): Promise<Response> {
   const pv = request.headers.get("mcp-protocol-version");
   // Later revisions (2025-06-18, 2025-11-25) are accepted; this server answers with JSON either way.
   if (pv && !SUPPORTED_PROTOCOLS.includes(pv) && !/^2025-\d{2}-\d{2}$/.test(pv)) {
@@ -191,7 +237,7 @@ async function handleMcpPost(request: Request, pay: PayState): Promise<Response>
     if (g.settlement) pay.responseHeaders["PAYMENT-RESPONSE"] = b64encode(JSON.stringify(g.settlement));
   }
 
-  const { body: out } = await handleRpcPayload(body.value);
+  const { body: out } = await handleRpcPayload(body.value, { directory });
   if (out === undefined) return new Response(null, { status: 202 });
   const decorated = decorateRpc(out, paidCalls.map((c) => c.tool), pay, live);
   const res = json(decorated);
@@ -315,6 +361,37 @@ const worker = {
 
     if (method === "OPTIONS") return withCommon(new Response(null, { status: 204 }), NO_STORE);
 
+    if (path === DIRECTORY_MCP_PATH) {
+      // Free-only directory profile for app directories: the 4 x402 paid-tier tools are not listed or callable,
+      // and no payment is ever requested. The full server stays at /mcp.
+      if (method === "POST") return withCommon(await handleMcpPost(request, { ...pay, cfg: { ...pay.cfg, mode: "preview_free" } }, true), NO_STORE);
+      if (method === "GET") {
+        const accept = (request.headers.get("accept") ?? "").toLowerCase();
+        if (accept.includes("text/event-stream")) {
+          const r = json({ error: "This server is stateless and does not offer a GET SSE stream. POST JSON-RPC to " + DIRECTORY_MCP_PATH + "." }, 405);
+          r.headers.set("Allow", "POST, OPTIONS");
+          return withCommon(r, NO_STORE);
+        }
+        return withCommon(
+          json({
+            name: "Zachary Vorsteg Portfolio MCP",
+            profile: "directory",
+            transport: "streamable-http",
+            protocolVersions: SUPPORTED_PROTOCOLS,
+            authentication: "none",
+            pricing: "free",
+            usage: "POST JSON-RPC 2.0 to " + DIRECTORY_MCP_PATH + " with Content-Type: application/json and Accept: application/json, text/event-stream",
+            tools: toolList().map((t) => t.name).filter((n) => !isPaidTool(n)),
+            privacy: "https://zacharyvorsteg.com/privacy/",
+            docs: "https://mcp.zachvorsteg.com/",
+          }),
+          CACHEABLE,
+        );
+      }
+      if (method === "DELETE") return withCommon(new Response(null, { status: 405, headers: { Allow: "GET, POST, OPTIONS" } }), NO_STORE);
+      return withCommon(json({ error: "Method not allowed" }, 405), NO_STORE);
+    }
+
     if (path === "/mcp") {
       if (method === "POST") return withCommon(await handleMcpPost(request, pay), NO_STORE);
       if (method === "GET") {
@@ -386,6 +463,9 @@ const worker = {
       case "/health":
         res = json(health(pay.cfg));
         cache = NO_STORE;
+        break;
+      case "/.well-known/ai-catalog.json":
+        res = json(AI_CATALOG);
         break;
       case "/robots.txt":
         res = text("User-agent: *\nAllow: /\nSitemap: https://mcp.zachvorsteg.com/\n", "text/plain; charset=utf-8");
