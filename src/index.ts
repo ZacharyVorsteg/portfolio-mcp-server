@@ -402,12 +402,12 @@ const worker = {
       if (origin !== null && !directoryOriginAllowed(origin, url.origin)) {
         return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Origin not allowed" } }, 403), NO_STORE);
       }
+      const dpv = request.headers.get("mcp-protocol-version");
+      if (dpv !== null && !DIRECTORY_PROTOCOLS.includes(dpv)) {
+        return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + dpv } }, 400), NO_STORE);
+      }
       if (method === "POST") return withCommon(await handleMcpPost(request, { ...pay, cfg: { ...pay.cfg, mode: "preview_free" } }, true), NO_STORE);
       if (method === "GET") {
-        const gpv = request.headers.get("mcp-protocol-version");
-        if (gpv !== null && !DIRECTORY_PROTOCOLS.includes(gpv)) {
-          return withCommon(json({ jsonrpc: "2.0", id: null, error: { code: -32600, message: "Unsupported MCP-Protocol-Version: " + gpv } }, 400), NO_STORE);
-        }
         const accept = (request.headers.get("accept") ?? "").toLowerCase();
         if (accept.includes("text/event-stream")) {
           const r = json({ error: "This server is stateless and does not offer a GET SSE stream. POST JSON-RPC to " + DIRECTORY_MCP_PATH + "." }, 405);

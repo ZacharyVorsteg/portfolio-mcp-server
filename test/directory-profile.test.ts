@@ -132,3 +132,12 @@ describe("directory profile hardening (Codex round 2)", () => {
     expect((await call("/mcp", { method: "OPTIONS", headers: { origin: "https://evil.example" } })).status).toBe(204);
   });
 });
+
+describe("directory profile protocol version on DELETE", () => {
+  it("returns 400 for an invalid or empty version header on DELETE, and 405 otherwise", async () => {
+    expect((await call("/mcp/directory", { method: "DELETE", headers: { "mcp-protocol-version": "bogus" } })).status).toBe(400);
+    expect((await call("/mcp/directory", { method: "DELETE", headers: { "mcp-protocol-version": "" } })).status).toBe(400);
+    expect((await call("/mcp/directory", { method: "DELETE", headers: { "mcp-protocol-version": "2025-06-18" } })).status).toBe(405);
+    expect((await call("/mcp/directory", { method: "DELETE" })).status).toBe(405);
+  });
+});
